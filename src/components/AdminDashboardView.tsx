@@ -81,6 +81,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [newExtraCol, setNewExtraCol] = useState<string>('Phòng khách sạn');
   const [newExtraLabel, setNewExtraLabel] = useState<string>('');
   const [newExtraEmpty, setNewExtraEmpty] = useState<string>('Chưa cập nhật');
+  const [newStaffExtraCol, setNewStaffExtraCol] = useState<string>('Phòng khách sạn');
+  const [newStaffExtraLabel, setNewStaffExtraLabel] = useState<string>('');
+  const [newStaffExtraEmpty, setNewStaffExtraEmpty] = useState<string>('Chưa cập nhật');
   const [configSavedNotice, setConfigSavedNotice] = useState<string>('');
 
   // --- DEPLOY TAB STATE ---
@@ -307,6 +310,51 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     setDraftConfig((prev) => ({
       ...prev,
       contestantExtraFields: prev.contestantExtraFields.filter((f) => f.id !== id),
+    }));
+  };
+
+  const handleToggleStaffExtraField = (id: string) => {
+    setDraftConfig((prev) => ({
+      ...prev,
+      staffExtraFields: (prev.staffExtraFields || []).map((f) =>
+        f.id === id ? { ...f, enabled: !f.enabled } : f
+      ),
+    }));
+  };
+
+  const handleUpdateStaffExtraField = (
+    id: string,
+    patch: Partial<ContestantDisplayFieldConfig>
+  ) => {
+    setDraftConfig((prev) => ({
+      ...prev,
+      staffExtraFields: (prev.staffExtraFields || []).map((f) =>
+        f.id === id ? { ...f, ...patch } : f
+      ),
+    }));
+  };
+
+  const handleAddStaffExtraField = () => {
+    const col = newStaffExtraCol.trim();
+    if (!col) return;
+    const item: ContestantDisplayFieldConfig = {
+      id: `staff-extra-${Date.now()}`,
+      columnName: col,
+      label: newStaffExtraLabel.trim() || col,
+      emptyText: newStaffExtraEmpty.trim(),
+      enabled: true,
+    };
+    setDraftConfig((prev) => ({
+      ...prev,
+      staffExtraFields: [...(prev.staffExtraFields || []), item],
+    }));
+    setNewStaffExtraLabel('');
+  };
+
+  const handleRemoveStaffExtraField = (id: string) => {
+    setDraftConfig((prev) => ({
+      ...prev,
+      staffExtraFields: (prev.staffExtraFields || []).filter((f) => f.id !== id),
     }));
   };
 
@@ -795,15 +843,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-            {/* LEFT: Scanner Check-in Items Config */}
-            <section className="bg-white border border-slate-200 rounded-2xl p-5">
-              <h3 className="text-base font-bold text-slate-900">
-                1. Các mục điểm danh cho Cán bộ quét QR
-              </h3>
-              <p className="text-xs text-slate-500 mt-1 mb-4">
-                Bật/tắt mục hiển thị trên màn hình quét, chỉnh tên hiển thị hoặc thêm cột điểm danh
-                mới từ Google Sheet.
-              </p>
+            {/* LEFT: Scanner Check-in Items & Staff Display Fields Config */}
+            <div className="space-y-6">
+              <section className="bg-white border border-slate-200 rounded-2xl p-5">
+                <h3 className="text-base font-bold text-slate-900">
+                  1. Các mục điểm danh cho Cán bộ quét QR
+                </h3>
+                <p className="text-xs text-slate-500 mt-1 mb-4">
+                  Bật/tắt mục hiển thị trên màn hình quét, chỉnh tên hiển thị hoặc thêm cột điểm danh
+                  mới từ Google Sheet.
+                </p>
 
               <div className="divide-y divide-slate-100">
                 {draftConfig.sessions.map((session) => (
@@ -878,13 +927,119 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   </button>
                 </div>
               </div>
-            </section>
+              </section>
+
+              {/* Staff Scanner Extra Display Fields Config */}
+              <section className="bg-white border border-slate-200 rounded-2xl p-5">
+                <h3 className="text-base font-bold text-slate-900">
+                  2. Thông tin hiển thị thêm cho Người điểm danh khi quét QR
+                </h3>
+                <p className="text-xs text-slate-500 mt-1 mb-4">
+                  Ngoài Mã thẻ, Đề tài, Họ tên, Lĩnh vực, Đơn vị, Vai trò mặc định — chọn thêm các
+                  cột cần hiện ngay trên màn hình người điểm danh (VD: Phòng khách sạn, Xe di
+                  chuyển, Giao lưu 12/12, Ghi chú...).
+                </p>
+
+                <div className="divide-y divide-slate-100">
+                  {(draftConfig.staffExtraFields || []).map((field) => (
+                    <div key={field.id} className="py-2.5 flex items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={field.enabled}
+                        onChange={() => handleToggleStaffExtraField(field.id)}
+                        className="w-4 h-4 accent-[#0B3D78] rounded mt-1 cursor-pointer shrink-0"
+                      />
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={field.label}
+                            onChange={(e) =>
+                              handleUpdateStaffExtraField(field.id, { label: e.target.value })
+                            }
+                            className="flex-1 text-sm font-medium text-slate-900 bg-transparent border-b border-transparent hover:border-slate-200 focus:border-[#0B3D78] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveStaffExtraField(field.id)}
+                            title="Xóa trường hiển thị này"
+                            className="p-1 text-slate-400 hover:text-red-600 rounded cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                          <span>
+                            Cột Sheet: <strong className="font-mono">{field.columnName}</strong>
+                          </span>
+                          <span>·</span>
+                          <span>Khi trống hiện:</span>
+                          <input
+                            type="text"
+                            value={field.emptyText}
+                            onChange={(e) =>
+                              handleUpdateStaffExtraField(field.id, { emptyText: e.target.value })
+                            }
+                            placeholder="(Ẩn nếu trống)"
+                            className="px-2 py-0.5 text-[11px] border border-slate-200 rounded bg-slate-50 text-slate-700 w-36 focus:outline-none focus:border-[#0B3D78]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Add Any Sheet Column to Staff Scanner View */}
+                <div className="mt-4 pt-4 border-t border-slate-200 space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-700">
+                    Thêm cột hiển thị mới cho người điểm danh
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={newStaffExtraCol}
+                      onChange={(e) => setNewStaffExtraCol(e.target.value)}
+                      className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:outline-none focus:border-[#0B3D78]"
+                    >
+                      {ALL_SHEET_COLUMNS.map((col) => (
+                        <option key={`staff-col-${col}`} value={col}>
+                          {col}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={newStaffExtraLabel}
+                      onChange={(e) => setNewStaffExtraLabel(e.target.value)}
+                      placeholder="Nhãn hiển thị (để trống = tên cột)"
+                      className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:outline-none focus:border-[#0B3D78]"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newStaffExtraEmpty}
+                      onChange={(e) => setNewStaffExtraEmpty(e.target.value)}
+                      placeholder="Chữ hiển thị nếu ô trống (để trống để ẩn)..."
+                      className="flex-1 px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:outline-none focus:border-[#0B3D78]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddStaffExtraField}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Thêm trường
+                    </button>
+                  </div>
+                </div>
+              </section>
+            </div>
 
             {/* RIGHT: Contestant Portal Display Fields & Notice */}
             <div className="space-y-6">
               <section className="bg-white border border-slate-200 rounded-2xl p-5">
                 <h3 className="text-base font-bold text-slate-900">
-                  2. Thông tin hiển thị thêm cho Thí sinh dự thi
+                  3. Thông tin hiển thị thêm cho Thí sinh dự thi
                 </h3>
                 <p className="text-xs text-slate-500 mt-1 mb-4">
                   Bật thêm các cột như Phòng khách sạn, Số ghế tổng kết, Tầng, Giải thưởng, Ghi
@@ -1005,7 +1160,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               {/* Timeline Steps Configuration (Tỉnh vs HCM) */}
               <section className="bg-white border border-slate-200 rounded-2xl p-5">
                 <h3 className="text-base font-bold text-slate-900">
-                  3. Lộ trình tiến trình điểm danh theo khu vực
+                  4. Lộ trình tiến trình điểm danh theo khu vực
                 </h3>
                 <p className="text-xs text-slate-500 mt-1 mb-4">
                   Tùy chọn các chặng hiển thị trong mục Tiến trình điểm danh của thí sinh Khu vực

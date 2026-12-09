@@ -14,7 +14,7 @@ import type {
   ScanResultPayload,
   SystemConfig,
 } from '../types/eureka';
-import { getParticipantCheckinTime } from '../utils/helpers';
+import { getParticipantCheckinTime, getParticipantFieldValue } from '../utils/helpers';
 import { QrCameraScanner } from './QrCameraScanner';
 
 interface StaffScannerViewProps {
@@ -321,9 +321,6 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                       <dt className="text-xs text-slate-500">Vai trò</dt>
                       <dd className="text-sm font-semibold text-slate-900 mt-0.5">
                         {latestResult.participant.role || 'Chưa cập nhật'}
-                        {latestResult.participant.region
-                          ? ` · Khu vực ${latestResult.participant.region}`
-                          : ''}
                       </dd>
                     </div>
                     <div className="sm:col-span-2 pt-2.5 border-t border-slate-100">
@@ -332,6 +329,32 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                         {latestResult.participant.unit || 'Chưa cập nhật'}
                       </dd>
                     </div>
+
+                    {(config.staffExtraFields || [])
+                      .filter((f) => f.enabled)
+                      .map((fieldCfg) => {
+                        const rawVal = getParticipantFieldValue(
+                          latestResult.participant!,
+                          fieldCfg.columnName
+                        );
+                        if (!rawVal && !fieldCfg.emptyText) return null;
+                        const displayVal = rawVal || fieldCfg.emptyText;
+                        return (
+                          <div
+                            key={fieldCfg.id}
+                            className="pt-2.5 border-t border-slate-100"
+                          >
+                            <dt className="text-xs text-slate-500">{fieldCfg.label}</dt>
+                            <dd
+                              className={`text-sm font-semibold mt-0.5 ${
+                                rawVal ? 'text-slate-900' : 'text-slate-500'
+                              }`}
+                            >
+                              {displayVal}
+                            </dd>
+                          </div>
+                        );
+                      })}
                   </dl>
                 </div>
               )}

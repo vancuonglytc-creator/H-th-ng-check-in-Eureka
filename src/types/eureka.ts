@@ -31,6 +31,7 @@ export interface SystemConfig {
   eventTitle: string;
   contestantNotice: string;
   sessions: CheckInSessionConfig[];
+  staffExtraFields: ContestantDisplayFieldConfig[];
   contestantExtraFields: ContestantDisplayFieldConfig[];
   /** Session column names in order for Tỉnh contestants */
   tinhTimelineColumns: string[];

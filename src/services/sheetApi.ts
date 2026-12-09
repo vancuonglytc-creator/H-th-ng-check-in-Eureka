@@ -11,6 +11,9 @@ export function loadLocalConfig(fallback: SystemConfig): SystemConfig {
       ...fallback,
       ...parsed,
       sessions: parsed.sessions?.length ? parsed.sessions : fallback.sessions,
+      staffExtraFields: parsed.staffExtraFields?.length
+        ? parsed.staffExtraFields
+        : fallback.staffExtraFields,
       contestantExtraFields: parsed.contestantExtraFields?.length
         ? parsed.contestantExtraFields
         : fallback.contestantExtraFields,

@@ -153,6 +153,9 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       if (col === "Phòng thi") return String(p.examRoom || (p.extra && p.extra["Phòng thi"]) || "").trim();
       if (col === "Quầy check in") return String(p.checkinCounter || (p.extra && p.extra["Quầy check in"]) || "").trim();
       if (col === "Phòng khách sạn") return String(p.hotelRoom || (p.extra && p.extra["Phòng khách sạn"]) || "").trim();
+      if (col === "Khu vực") return String(p.region || (p.extra && p.extra["Khu vực"]) || "").trim();
+      if (col === "Giao lưu Eureka ngày 12/12") return String(p.exchange1212 || (p.extra && p.extra["Giao lưu Eureka ngày 12/12"]) || "").trim();
+      if (col === "Số điện thoại") return String(p.phone || (p.extra && p.extra["Số điện thoại"]) || "").trim();
       if (p.extra && p.extra[col] != null) return String(p.extra[col]).trim();
       return "";
     }
@@ -434,6 +437,11 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
         const topicItems = p.topics.length
           ? p.topics.map((t, i) => '<li class="flex items-start gap-2 text-[15px] font-semibold text-slate-900"><span class="font-mono text-xs font-bold text-[#0B3D78] mt-1">0' + (i + 1) + '.</span><span>' + esc(t) + '</span></li>').join("")
           : '<p class="text-sm text-slate-500 italic">Chưa gán thông tin đề tài</p>';
+        const staffExtrasHtml = (config.staffExtraFields || []).filter(f => f.enabled).map(f => {
+          const val = getFieldVal(p, f.columnName);
+          if (!val && !f.emptyText) return "";
+          return '<div class="pt-2.5 border-t border-slate-100"><dt class="text-xs text-slate-500">' + esc(f.label) + '</dt><dd class="text-sm font-semibold mt-0.5 ' + (val ? "text-slate-900" : "text-slate-500") + '">' + esc(val || f.emptyText) + '</dd></div>';
+        }).join("");
         details =
           '<div class="mt-5 space-y-4">' +
             '<div class="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">' +
@@ -446,8 +454,9 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
             '</div>' +
             '<dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white border border-slate-200 rounded-xl p-4">' +
               '<div><dt class="text-xs text-slate-500">Lĩnh vực chính</dt><dd class="text-sm font-semibold text-slate-900 mt-0.5">' + esc(p.field || "Chưa cập nhật") + '</dd></div>' +
-              '<div><dt class="text-xs text-slate-500">Vai trò</dt><dd class="text-sm font-semibold text-slate-900 mt-0.5">' + esc(p.role || "Chưa cập nhật") + (p.region ? " · Khu vực " + esc(p.region) : "") + '</dd></div>' +
+              '<div><dt class="text-xs text-slate-500">Vai trò</dt><dd class="text-sm font-semibold text-slate-900 mt-0.5">' + esc(p.role || "Chưa cập nhật") + '</dd></div>' +
               '<div class="sm:col-span-2 pt-2.5 border-t border-slate-100"><dt class="text-xs text-slate-500">Đơn vị</dt><dd class="text-sm font-semibold text-slate-900 mt-0.5">' + esc(p.unit || "Chưa cập nhật") + '</dd></div>' +
+              staffExtrasHtml +
             '</dl>' +
           '</div>';
       }
@@ -759,13 +768,19 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
         const sList = config.sessions.map((s, idx) =>
           '<label class="flex items-center gap-2.5 py-2 border-b border-slate-100 text-sm"><input type="checkbox" ' + (s.enabled ? "checked" : "") + ' onchange="config.sessions[' + idx + '].enabled=this.checked; saveConfigLocal();" class="w-4 h-4 accent-[#0B3D78]" /><span>' + esc(s.label) + '</span></label>'
         ).join("");
+        const sfList = (config.staffExtraFields || []).map((f, idx) =>
+          '<label class="flex items-center gap-2.5 py-2 border-b border-slate-100 text-sm"><input type="checkbox" ' + (f.enabled ? "checked" : "") + ' onchange="config.staffExtraFields[' + idx + '].enabled=this.checked; saveConfigLocal();" class="w-4 h-4 accent-[#0B3D78]" /><span>' + esc(f.label) + ' <span class="text-xs text-slate-400">(' + esc(f.columnName) + ')</span></span></label>'
+        ).join("");
         const fList = config.contestantExtraFields.map((f, idx) =>
           '<label class="flex items-center gap-2.5 py-2 border-b border-slate-100 text-sm"><input type="checkbox" ' + (f.enabled ? "checked" : "") + ' onchange="config.contestantExtraFields[' + idx + '].enabled=this.checked; saveConfigLocal();" class="w-4 h-4 accent-[#0B3D78]" /><span>' + esc(f.label) + ' <span class="text-xs text-slate-400">(' + esc(f.columnName) + ')</span></span></label>'
         ).join("");
         body =
           '<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">' +
-            '<div class="bg-white border border-slate-200 rounded-2xl p-5"><h2 class="font-bold text-slate-900 mb-3">Mục điểm danh (Cán bộ)</h2>' + sList + '</div>' +
-            '<div class="bg-white border border-slate-200 rounded-2xl p-5"><h2 class="font-bold text-slate-900 mb-3">Trường hiển thị thêm (Thí sinh)</h2>' +
+            '<div class="space-y-6">' +
+              '<div class="bg-white border border-slate-200 rounded-2xl p-5"><h2 class="font-bold text-slate-900 mb-3">1. Mục điểm danh (Cán bộ)</h2>' + sList + '</div>' +
+              '<div class="bg-white border border-slate-200 rounded-2xl p-5"><h2 class="font-bold text-slate-900 mb-3">2. Trường hiển thị thêm (Người điểm danh)</h2>' + sfList + '</div>' +
+            '</div>' +
+            '<div class="bg-white border border-slate-200 rounded-2xl p-5"><h2 class="font-bold text-slate-900 mb-3">3. Trường hiển thị thêm (Thí sinh)</h2>' +
               '<div class="mb-3"><label class="text-xs font-semibold text-slate-700">Thông báo BTC cho thí sinh</label><input type="text" value="' + esc(config.contestantNotice || "") + '" onchange="config.contestantNotice=this.value; saveConfigLocal();" class="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-lg" /></div>' +
               fList +
               '<button type="button" onclick="pushConfigRemote()" class="mt-4 px-4 py-2.5 rounded-xl bg-[#0B3D78] text-white text-xs font-semibold">Lưu cấu hình lên Google Sheet</button>' +

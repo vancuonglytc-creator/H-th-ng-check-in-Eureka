@@ -59,6 +59,15 @@ export function getParticipantFieldValue(
   if (columnName === 'Phòng thi') return (participant.examRoom || participant.extra?.['Phòng thi'] || '').trim();
   if (columnName === 'Quầy check in') return (participant.checkinCounter || participant.extra?.['Quầy check in'] || '').trim();
   if (columnName === 'Phòng khách sạn') return (participant.hotelRoom || participant.extra?.['Phòng khách sạn'] || '').trim();
+  if (columnName === 'Khu vực') return (participant.region || participant.extra?.['Khu vực'] || '').trim();
+  if (columnName === 'Giao lưu Eureka ngày 12/12') return (participant.exchange1212 || participant.extra?.['Giao lưu Eureka ngày 12/12'] || '').trim();
+  if (columnName === 'Số điện thoại') return (participant.phone || participant.extra?.['Số điện thoại'] || '').trim();
+  if (columnName === 'Email') return (participant.email || participant.extra?.['Email'] || '').trim();
+  if (columnName === 'Chức vụ') return (participant.position || participant.extra?.['Chức vụ'] || '').trim();
+  if (columnName === 'Giới tính') return (participant.gender || participant.extra?.['Giới tính'] || '').trim();
+  if (columnName === 'Năm sinh') return (participant.birthYear || participant.extra?.['Năm sinh'] || '').trim();
+  if (columnName === 'LV - ĐT') return (participant.lvDt || participant.extra?.['LV - ĐT'] || '').trim();
+  if (columnName === 'TT') return (participant.tt || participant.extra?.['TT'] || '').trim();
   if (participant.extra && participant.extra[columnName] !== undefined) {
     return String(participant.extra[columnName] || '').trim();
   }
