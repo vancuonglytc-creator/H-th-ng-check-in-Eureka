@@ -1,0 +1,181 @@
+import type {
+  ParticipantRecord,
+  SystemConfig,
+  TimelineStepStatus,
+} from '../types/eureka';
+
+export function formatNowVN(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())} ${pad(
+    now.getDate()
+  )}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`;
+}
+
+export function normalizeText(str: string | undefined | null): string {
+  return String(str || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+}
+
+export function isHcmRegion(region: string | undefined): boolean {
+  const norm = normalizeText(region);
+  if (!norm) return false;
+  return (
+    norm === 'hcm' ||
+    norm.includes('hcm') ||
+    norm.includes('ho chi minh') ||
+    norm.includes('tp.hcm') ||
+    norm.includes('tphcm')
+  );
+}
+
+export function isNoExchange1212(value: string | undefined): boolean {
+  const norm = normalizeText(value);
+  return norm === 'khong' || norm === 'no' || norm === '0' || norm === 'false' || norm === 'k';
+}
+
+export function getParticipantCheckinTime(
+  participant: ParticipantRecord,
+  columnName: string
+): string {
+  if (participant.checkins && participant.checkins[columnName]) {
+    return participant.checkins[columnName].trim();
+  }
+  if (participant.extra && participant.extra[columnName]) {
+    return participant.extra[columnName].trim();
+  }
+  return '';
+}
+
+export function getParticipantFieldValue(
+  participant: ParticipantRecord,
+  columnName: string
+): string {
+  if (columnName === 'Xe di chuyển') return (participant.bus || participant.extra?.['Xe di chuyển'] || '').trim();
+  if (columnName === 'Phòng thi') return (participant.examRoom || participant.extra?.['Phòng thi'] || '').trim();
+  if (columnName === 'Quầy check in') return (participant.checkinCounter || participant.extra?.['Quầy check in'] || '').trim();
+  if (columnName === 'Phòng khách sạn') return (participant.hotelRoom || participant.extra?.['Phòng khách sạn'] || '').trim();
+  if (participant.extra && participant.extra[columnName] !== undefined) {
+    return String(participant.extra[columnName] || '').trim();
+  }
+  return '';
+}
+
+export function buildContestantTimeline(
+  participant: ParticipantRecord,
+  config: SystemConfig
+): TimelineStepStatus[] {
+  const isHCM = isHcmRegion(participant.region);
+  const skipExchange = isNoExchange1212(
+    participant.exchange1212 || participant.extra?.['Giao lưu Eureka ngày 12/12']
+  );
+
+  const labelMap = new Map<string, string>();
+  config.sessions.forEach((s) => labelMap.set(s.columnName, s.label));
+
+  const targetColumns = isHCM ? config.hcmTimelineColumns : config.tinhTimelineColumns;
+  const steps: TimelineStepStatus[] = [];
+
+  for (const col of targetColumns) {
+    const label = labelMap.get(col) || col;
+
+    // Special HCM rule for 12/12 Giao lưu Eureka
+    if (isHCM && skipExchange) {
+      if (col === 'Điểm danh về trưa 12/12') {
+        // Không cần hiển thị mục Điểm danh về trưa 12/12
+        continue;
+      }
+      if (col === 'Điểm danh tham quan sáng 12/12') {
+        steps.push({
+          columnName: col,
+          label,
+          state: 'skipped',
+          note: 'Không tham gia giao lưu',
+        });
+        continue;
+      }
+    }
+
+    const ts = getParticipantCheckinTime(participant, col);
+    steps.push({
+      columnName: col,
+      label,
+      state: ts ? 'completed' : 'pending',
+      timestamp: ts || undefined,
+    });
+  }
+
+  return steps;
+}
+
+export function playFeedbackTone(type: 'SUCCESS' | 'WARN' | 'ERROR') {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    if (type === 'SUCCESS') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.08);
+      gain.gain.setValueAtTime(0.22, ctx.currentTime);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.18);
+    } else {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(240, ctx.currentTime);
+      gain.gain.setValueAtTime(0.26, ctx.currentTime);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.36);
+    }
+  } catch {
+    // Ignore audio context blocks
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.vibrate) {
+    try {
+      if (type === 'SUCCESS') navigator.vibrate(90);
+      else navigator.vibrate([180, 90, 180]);
+    } catch {
+      // Ignore vibration errors
+    }
+  }
+}
+
+export function exportToCsv(filename: string, headers: string[], rows: string[][]) {
+  const escapeCell = (val: string) => {
+    const str = String(val ?? '');
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const csvLines = [
+    headers.map(escapeCell).join(','),
+    ...rows.map((r) => r.map(escapeCell).join(',')),
+  ];
+
+  // UTF-8 BOM for proper Vietnamese rendering in Microsoft Excel
+  const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], {
+    type: 'text/csv;charset=utf-8;',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}

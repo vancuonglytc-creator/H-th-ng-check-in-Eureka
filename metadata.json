@@ -1,0 +1,6 @@
+{
+  "name": "Hệ thống Quản lý & Điểm danh VCK Euréka 28 (2026)",
+  "description": "Hệ thống quét mã QR điểm danh, tra cứu tiến trình thí sinh và quản trị thống kê Vòng Chung kết Giải thưởng Sinh viên nghiên cứu Khoa học Euréka lần thứ 28, năm 2026.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": []
+}

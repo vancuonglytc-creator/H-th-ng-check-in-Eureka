@@ -1,0 +1,863 @@
+import type { SystemConfig } from '../types/eureka';
+import { APPS_SCRIPT_CODE } from './appsScriptTemplate';
+
+/**
+ * Generates a 100% self-contained single-file `index.html` ready to be uploaded
+ * directly to a GitHub repository root for GitHub Pages (zero build step needed).
+ */
+export function buildStandaloneGithubHtml(config: SystemConfig): string {
+  const safeConfigJson = JSON.stringify(config).replace(/</g, '\\u003c');
+  const safeAppsScriptJson = JSON.stringify(APPS_SCRIPT_CODE).replace(/</g, '\\u003c');
+
+  return `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Hệ thống Quản lý & Điểm danh VCK Euréka 28 (2026)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"><\/script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"><\/script>
+  <style>
+    body { font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8fafc; color: #0f172a; }
+    .font-mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .qr-box video { width: 100% !important; height: 100% !important; object-fit: cover !important; border-radius: 0.75rem; }
+    .qr-box img[alt="Info icon"] { display: none !important; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <!-- TOP HEADER -->
+  <header id="topHeader" class="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur border-b border-slate-200">
+    <div class="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-6">
+      <a href="#/diem-danh" class="text-base sm:text-lg font-bold tracking-tight text-[#0B3D78] whitespace-nowrap shrink-0">
+        Euréka 28 · 2026
+      </a>
+      <nav id="desktopNav" class="hidden sm:flex items-center gap-6 h-full text-sm font-medium">
+        <a href="#/diem-danh" data-nav="diem-danh" class="nav-link h-full inline-flex items-center border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Điểm danh</a>
+        <a href="#/thi-sinh" data-nav="thi-sinh" class="nav-link h-full inline-flex items-center border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Thí sinh</a>
+        <a href="#/quan-tri" data-nav="quan-tri" class="nav-link h-full inline-flex items-center border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Quản trị</a>
+      </nav>
+      <button type="button" id="btnSyncTop" onclick="syncDatabase(false)" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0B3D78] hover:bg-[#082D5A] text-white text-xs font-semibold whitespace-nowrap shrink-0">
+        Đồng bộ
+      </button>
+    </div>
+  </header>
+
+  <!-- MAIN VIEWPORT -->
+  <main id="appRoot" class="flex-1 pb-20 sm:pb-8"></main>
+
+  <!-- MOBILE BOTTOM NAV -->
+  <nav id="mobileNav" class="sm:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-3 text-xs font-semibold">
+    <a href="#/diem-danh" data-nav="diem-danh" class="nav-link-m flex items-center justify-center text-slate-500">Điểm danh</a>
+    <a href="#/thi-sinh" data-nav="thi-sinh" class="nav-link-m flex items-center justify-center text-slate-500">Thí sinh</a>
+    <a href="#/quan-tri" data-nav="quan-tri" class="nav-link-m flex items-center justify-center text-slate-500">Quản trị</a>
+  </nav>
+
+  <script>
+    const BAKED_CONFIG = ${safeConfigJson};
+    const APPS_SCRIPT_TEMPLATE = ${safeAppsScriptJson};
+    const CONFIG_KEY = "eureka28_gh_config_v1";
+
+    let config = loadConfig();
+    let participants = {};
+    let isDbLoaded = false;
+    let isSyncing = false;
+    let isLegacyScript = false;
+    let connectionError = "";
+
+    // View states
+    let currentRoute = "diem-danh";
+    let isKiosk = false;
+    let activeSession = null;
+    let latestScan = null;
+    let scanHistory = [];
+    let contestantCode = "";
+    let contestantNotFound = "";
+    let adminTab = "stats";
+    let adminSessionCol = (config.sessions[0] && config.sessions[0].columnName) || "Check thẻ";
+    let adminStatusFilter = "unchecked";
+    let adminRegionFilter = "all";
+    let adminFieldFilter = "all";
+    let adminSearch = "";
+
+    // Camera state
+    let qrInstance = null;
+    let availableCameras = [];
+    let currentCameraId = "";
+    let lastCode = "";
+    let lastCodeTs = 0;
+
+    function loadConfig() {
+      try {
+        const raw = localStorage.getItem(CONFIG_KEY);
+        if (!raw) return JSON.parse(JSON.stringify(BAKED_CONFIG));
+        const parsed = JSON.parse(raw);
+        return Object.assign({}, BAKED_CONFIG, parsed);
+      } catch (e) {
+        return JSON.parse(JSON.stringify(BAKED_CONFIG));
+      }
+    }
+
+    function saveConfigLocal() {
+      try { localStorage.setItem(CONFIG_KEY, JSON.stringify(config)); } catch (e) {}
+    }
+
+    function esc(str) {
+      return String(str == null ? "" : str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function norm(str) {
+      return String(str || "")
+        .trim()
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\\u0300-\\u036f]/g, "")
+        .replace(/đ/g, "d");
+    }
+
+    function isHCM(region) {
+      const n = norm(region);
+      return n === "hcm" || n.includes("hcm") || n.includes("ho chi minh");
+    }
+
+    function isNoExchange(val) {
+      const n = norm(val);
+      return n === "khong" || n === "no" || n === "0" || n === "false" || n === "k";
+    }
+
+    function formatNowVN() {
+      const now = new Date();
+      const pad = n => String(n).padStart(2, "0");
+      return pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds()) + " " +
+        pad(now.getDate()) + "/" + pad(now.getMonth() + 1) + "/" + now.getFullYear();
+    }
+
+    function getCheckinTime(p, col) {
+      if (!p) return "";
+      if (p.checkins && p.checkins[col]) return String(p.checkins[col]).trim();
+      if (p.extra && p.extra[col]) return String(p.extra[col]).trim();
+      return "";
+    }
+
+    function getFieldVal(p, col) {
+      if (!p) return "";
+      if (col === "Xe di chuyển") return String(p.bus || (p.extra && p.extra["Xe di chuyển"]) || "").trim();
+      if (col === "Phòng thi") return String(p.examRoom || (p.extra && p.extra["Phòng thi"]) || "").trim();
+      if (col === "Quầy check in") return String(p.checkinCounter || (p.extra && p.extra["Quầy check in"]) || "").trim();
+      if (col === "Phòng khách sạn") return String(p.hotelRoom || (p.extra && p.extra["Phòng khách sạn"]) || "").trim();
+      if (p.extra && p.extra[col] != null) return String(p.extra[col]).trim();
+      return "";
+    }
+
+    function normalizeRecord(codeKey, raw) {
+      const extra = (raw.extra && typeof raw.extra === "object") ? raw.extra : {};
+      const checkins = (raw.checkins && typeof raw.checkins === "object") ? Object.assign({}, raw.checkins) : {};
+      if (typeof raw.checkTime === "string" && raw.checkTime.trim() && !checkins["Check thẻ"]) {
+        checkins["Check thẻ"] = raw.checkTime.trim();
+      }
+      let topics = [];
+      if (Array.isArray(raw.topics)) {
+        topics = raw.topics.map(t => String(t || "").trim()).filter(Boolean);
+      } else {
+        topics = [raw["Đề tài 1"] || extra["Đề tài 1"], raw["Đề tài 2"] || extra["Đề tài 2"], raw["Đề tài 3"] || extra["Đề tài 3"]]
+          .map(t => String(t || "").trim()).filter(Boolean);
+      }
+      const cardCode = String(raw.cardCode || raw["Mã số thẻ"] || codeKey || "").trim().toUpperCase();
+      return {
+        cardCode,
+        field: String(raw.field || raw["Lĩnh vực chính"] || extra["Lĩnh vực chính"] || "").trim(),
+        topics,
+        name: String(raw.name || raw["Họ và tên"] || extra["Họ và tên"] || "").trim(),
+        unit: String(raw.unit || raw["Đơn vị"] || extra["Đơn vị"] || "").trim(),
+        role: String(raw.role || raw["Vai trò"] || extra["Vai trò"] || "").trim(),
+        phone: String(raw.phone || raw["Số điện thoại"] || extra["Số điện thoại"] || "").trim(),
+        region: String(raw.region || raw["Khu vực"] || extra["Khu vực"] || "").trim(),
+        exchange1212: String(raw.exchange1212 || raw["Giao lưu Eureka ngày 12/12"] || extra["Giao lưu Eureka ngày 12/12"] || "").trim(),
+        bus: String(raw.bus || raw["Xe di chuyển"] || extra["Xe di chuyển"] || "").trim(),
+        examRoom: String(raw.examRoom || raw["Phòng thi"] || extra["Phòng thi"] || "").trim(),
+        hotelRoom: String(raw.hotelRoom || raw["Phòng khách sạn"] || extra["Phòng khách sạn"] || "").trim(),
+        checkinCounter: String(raw.checkinCounter || raw["Quầy check in"] || extra["Quầy check in"] || "").trim(),
+        checkins,
+        extra
+      };
+    }
+
+    function playTone(type) {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        if (type === "SUCCESS") {
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(880, ctx.currentTime);
+          osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.08);
+          gain.gain.setValueAtTime(0.22, ctx.currentTime);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.18);
+          if (navigator.vibrate) navigator.vibrate(90);
+        } else {
+          osc.type = "sawtooth";
+          osc.frequency.setValueAtTime(240, ctx.currentTime);
+          gain.gain.setValueAtTime(0.26, ctx.currentTime);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.36);
+          if (navigator.vibrate) navigator.vibrate([180, 90, 180]);
+        }
+      } catch (e) {}
+    }
+
+    async function syncDatabase(silent) {
+      const btn = document.getElementById("btnSyncTop");
+      if (!silent && btn) { btn.disabled = true; btn.textContent = "Đang đồng bộ..."; }
+      isSyncing = true;
+      try {
+        const res = await fetch(config.apiUrl, {
+          method: "POST",
+          redirect: "follow",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "list" })
+        });
+        const data = await res.json();
+        if (data.status === "OK" && data.records) {
+          const nextMap = {};
+          let hasFull = false;
+          const entries = Object.entries(data.records);
+          for (const [k, v] of entries) {
+            if (v && typeof v === "object") {
+              if ("checkins" in v || "extra" in v || "region" in v) hasFull = true;
+              const rec = normalizeRecord(k, v);
+              if (rec.cardCode) nextMap[rec.cardCode] = rec;
+            }
+          }
+          participants = nextMap;
+          isDbLoaded = true;
+          isLegacyScript = entries.length > 0 && !hasFull;
+          connectionError = "";
+          if (data.config && typeof data.config === "object") {
+            config = Object.assign({}, config, data.config, { apiUrl: config.apiUrl });
+            saveConfigLocal();
+          }
+          if (!silent) renderCurrentView(false);
+        } else {
+          connectionError = data.message || "Không tải được dữ liệu từ Google Sheet.";
+        }
+      } catch (err) {
+        connectionError = "Lỗi kết nối mạng hoặc Apps Script chưa cấp quyền Bất kỳ ai.";
+      } finally {
+        isSyncing = false;
+        if (btn) { btn.disabled = false; btn.textContent = "Đồng bộ"; }
+      }
+    }
+
+    // --- CAMERA ENGINE (AUTO 1X DEFAULT, NO PROMPT) ---
+    function pickDefault1xCamera(devices) {
+      if (!devices || !devices.length) return null;
+      const back = devices.filter(d => /back|rear|environment|sau/i.test(d.label || ""));
+      if (back.length > 0) {
+        const std1x = back.find(d => !/ultra|wide|0\\.5|0,5|tele|macro|depth|dual|triple/i.test(d.label || ""));
+        return (std1x || back[0]).id;
+      }
+      const ext = devices.find(d => /usb|external|logitech|c920|c922|brio|webcam/i.test(d.label || ""));
+      return (ext || devices[0]).id;
+    }
+
+    async function enforceZoom1x(readerId) {
+      try {
+        const vid = document.querySelector("#" + readerId + " video");
+        if (!vid || !vid.srcObject) return;
+        const track = vid.srcObject.getVideoTracks()[0];
+        if (!track || !track.getCapabilities) return;
+        const caps = track.getCapabilities();
+        if (caps.zoom) {
+          const z = Math.min(Math.max(1.0, caps.zoom.min), caps.zoom.max);
+          await track.applyConstraints({ advanced: [{ zoom: z }] });
+        }
+      } catch (e) {}
+    }
+
+    async function stopCamera() {
+      if (!qrInstance) return;
+      try { if (qrInstance.isScanning) await qrInstance.stop(); } catch (e) {}
+      try { qrInstance.clear(); } catch (e) {}
+      qrInstance = null;
+    }
+
+    async function startCamera(readerId, onDetected, forceId) {
+      await stopCamera();
+      const el = document.getElementById(readerId);
+      if (!el || typeof Html5Qrcode === "undefined") return;
+      qrInstance = new Html5Qrcode(readerId);
+      const qrCfg = { fps: 15, qrbox: { width: 230, height: 230 }, aspectRatio: 1.0 };
+
+      const handleHit = (txt) => {
+        const clean = String(txt || "").trim();
+        if (!clean) return;
+        const now = Date.now();
+        if (clean === lastCode && now - lastCodeTs < 2400) return;
+        lastCode = clean;
+        lastCodeTs = now;
+        onDetected(clean);
+      };
+
+      try {
+        if (!forceId) {
+          availableCameras = await Html5Qrcode.getCameras();
+          currentCameraId = pickDefault1xCamera(availableCameras) || "";
+        } else {
+          currentCameraId = forceId;
+        }
+        const target = currentCameraId || { facingMode: "environment" };
+        await qrInstance.start(target, qrCfg, handleHit);
+        setTimeout(() => enforceZoom1x(readerId), 350);
+      } catch (e) {
+        try {
+          await qrInstance.start({ facingMode: "environment" }, qrCfg, handleHit);
+          setTimeout(() => enforceZoom1x(readerId), 350);
+        } catch (e2) {
+          try { await qrInstance.start({ facingMode: "user" }, qrCfg, handleHit); } catch (e3) {}
+        }
+      }
+    }
+
+    // --- CHECK-IN ACTION ---
+    async function performCheckIn(rawCode) {
+      if (!activeSession) return;
+      const code = String(rawCode || "").trim().toUpperCase();
+      if (!code) return;
+      const col = activeSession.columnName;
+      const nowStr = formatNowVN();
+
+      if (isDbLoaded) {
+        const person = participants[code];
+        if (!person) {
+          playTone("ERROR");
+          latestScan = { status: "NOT_FOUND", message: 'Không tìm thấy mã số thẻ "' + code + '" trong danh sách.', sessionLabel: activeSession.label };
+          scanHistory.unshift(latestScan);
+          renderStaffResultOnly();
+          return;
+        }
+        const prior = getCheckinTime(person, col);
+        if (prior) {
+          playTone("WARN");
+          latestScan = { status: "ALREADY_CHECKED", message: 'Cảnh báo: Thí sinh đã điểm danh mục "' + activeSession.label + '" trước đó!', checkTime: prior, participant: person, syncText: "Đã lưu Sheet", sessionLabel: activeSession.label };
+          scanHistory.unshift(latestScan);
+          renderStaffResultOnly();
+          return;
+        }
+        person.checkins[col] = nowStr;
+        person.extra[col] = nowStr;
+        playTone("SUCCESS");
+        latestScan = { status: "SUCCESS", message: "Điểm danh thành công!", checkTime: nowStr, participant: person, syncText: "Đang lưu Google Sheet...", sessionLabel: activeSession.label };
+        scanHistory.unshift(latestScan);
+        renderStaffResultOnly();
+      }
+
+      try {
+        const res = await fetch(config.apiUrl, {
+          method: "POST",
+          redirect: "follow",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "checkin", code, column: col, checkTime: nowStr })
+        });
+        const data = await res.json();
+        if (data.info) participants[code] = normalizeRecord(code, data.info);
+        if (data.status === "SUCCESS") {
+          latestScan = { status: "SUCCESS", message: "Điểm danh thành công!", checkTime: data.checkTime || nowStr, participant: participants[code], syncText: "Đã đồng bộ Google Sheet", sessionLabel: activeSession.label };
+        } else if (data.status === "ALREADY_CHECKED") {
+          playTone("WARN");
+          latestScan = { status: "ALREADY_CHECKED", message: 'Cảnh báo: Thí sinh đã điểm danh mục "' + activeSession.label + '" trước đó!', checkTime: data.checkTime, participant: participants[code], syncText: "Đã đồng bộ Google Sheet", sessionLabel: activeSession.label };
+        } else {
+          playTone("ERROR");
+          latestScan = { status: "NOT_FOUND", message: data.message || 'Không tìm thấy mã thẻ "' + code + '".', sessionLabel: activeSession.label };
+        }
+        renderStaffResultOnly();
+      } catch (err) {
+        if (latestScan) {
+          latestScan.syncText = "Lỗi đồng bộ Sheet";
+          renderStaffResultOnly();
+        }
+      }
+    }
+
+    function buildTimeline(p) {
+      const hcm = isHCM(p.region);
+      const skipEx = isNoExchange(p.exchange1212 || (p.extra && p.extra["Giao lưu Eureka ngày 12/12"]));
+      const labelMap = {};
+      config.sessions.forEach(s => { labelMap[s.columnName] = s.label; });
+      const cols = hcm ? config.hcmTimelineColumns : config.tinhTimelineColumns;
+      const out = [];
+      for (const col of cols) {
+        const label = labelMap[col] || col;
+        if (hcm && skipEx) {
+          if (col === "Điểm danh về trưa 12/12") continue;
+          if (col === "Điểm danh tham quan sáng 12/12") {
+            out.push({ col, label, state: "skipped", note: "Không tham gia giao lưu" });
+            continue;
+          }
+        }
+        const ts = getCheckinTime(p, col);
+        out.push({ col, label, state: ts ? "completed" : "pending", ts });
+      }
+      return out;
+    }
+
+    // --- RENDERERS ---
+    function renderStaffResultHtml() {
+      if (!latestScan) {
+        return '<div class="bg-white border border-slate-200 rounded-2xl p-8 text-center"><h2 class="text-base font-semibold text-slate-900">Sẵn sàng quét thẻ thí sinh</h2><p class="text-sm text-slate-500 mt-1">Thông tin thí sinh và xác nhận thời gian điểm danh sẽ hiển thị ngay tại đây.</p></div>';
+      }
+      const boxCls = latestScan.status === "SUCCESS"
+        ? "bg-emerald-50 border-emerald-200"
+        : latestScan.status === "ALREADY_CHECKED"
+        ? "bg-amber-50 border-amber-300"
+        : "bg-red-50 border-red-200";
+      const titleCls = latestScan.status === "SUCCESS"
+        ? "text-emerald-900"
+        : latestScan.status === "ALREADY_CHECKED"
+        ? "text-amber-900"
+        : "text-red-900";
+      const p = latestScan.participant;
+      let details = "";
+      if (p) {
+        const topicItems = p.topics.length
+          ? p.topics.map((t, i) => '<li class="flex items-start gap-2 text-[15px] font-semibold text-slate-900"><span class="font-mono text-xs font-bold text-[#0B3D78] mt-1">0' + (i + 1) + '.</span><span>' + esc(t) + '</span></li>').join("")
+          : '<p class="text-sm text-slate-500 italic">Chưa gán thông tin đề tài</p>';
+        details =
+          '<div class="mt-5 space-y-4">' +
+            '<div class="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">' +
+              '<div><div class="text-xs text-slate-500">Họ và tên</div><div class="text-2xl font-bold text-slate-900">' + esc(p.name) + '</div></div>' +
+              '<div class="sm:text-right"><div class="text-xs text-slate-500">Mã số thẻ</div><div class="text-3xl font-mono font-bold text-red-600 tabular-nums">' + esc(p.cardCode) + '</div></div>' +
+            '</div>' +
+            '<div class="rounded-xl bg-white border border-sky-200 p-4">' +
+              '<div class="text-xs font-semibold text-[#0B3D78] mb-2">Danh sách đề tài dự thi (' + p.topics.length + ')</div>' +
+              '<ul class="space-y-2">' + topicItems + '</ul>' +
+            '</div>' +
+            '<dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white border border-slate-200 rounded-xl p-4">' +
+              '<div><dt class="text-xs text-slate-500">Lĩnh vực chính</dt><dd class="text-sm font-semibold text-slate-900 mt-0.5">' + esc(p.field || "Chưa cập nhật") + '</dd></div>' +
+              '<div><dt class="text-xs text-slate-500">Vai trò</dt><dd class="text-sm font-semibold text-slate-900 mt-0.5">' + esc(p.role || "Chưa cập nhật") + (p.region ? " · Khu vực " + esc(p.region) : "") + '</dd></div>' +
+              '<div class="sm:col-span-2 pt-2.5 border-t border-slate-100"><dt class="text-xs text-slate-500">Đơn vị</dt><dd class="text-sm font-semibold text-slate-900 mt-0.5">' + esc(p.unit || "Chưa cập nhật") + '</dd></div>' +
+            '</dl>' +
+          '</div>';
+      }
+      const histHtml = scanHistory.length
+        ? '<div class="mt-6 bg-white border border-slate-200 rounded-2xl p-5"><h3 class="text-sm font-semibold text-slate-900 mb-3">Lượt quét gần đây (' + scanHistory.length + ')</h3><div class="divide-y divide-slate-100">' +
+          scanHistory.slice(0, 12).map(h =>
+            '<div class="py-2 flex items-center justify-between gap-3 text-sm">' +
+              '<div class="min-w-0"><span class="font-mono font-bold text-red-600 mr-2">' + esc(h.participant ? h.participant.cardCode : "—") + '</span><span class="font-medium text-slate-900">' + esc(h.participant ? h.participant.name : h.message) + '</span></div>' +
+              '<div class="text-xs font-mono shrink-0 ' + (h.status === "SUCCESS" ? "text-emerald-700" : "text-amber-700") + '">' + esc(h.checkTime ? h.checkTime.split(" ")[0] : h.status) + '</div>' +
+            '</div>'
+          ).join("") + '</div></div>'
+        : "";
+
+      return '<div class="rounded-2xl border p-5 sm:p-6 ' + boxCls + '">' +
+        '<div class="flex flex-wrap items-start justify-between gap-2 pb-4 border-b border-black/10">' +
+          '<div><h2 class="text-lg font-bold ' + titleCls + '">' + esc(latestScan.message) + '</h2>' +
+          (latestScan.checkTime ? '<div class="text-sm text-slate-700 mt-1 font-mono font-semibold tabular-nums">Thời gian: ' + esc(latestScan.checkTime) + '</div>' : '') +
+          '</div>' +
+          '<span class="text-xs font-medium text-slate-600">' + esc(latestScan.syncText || "") + '</span>' +
+        '</div>' + details + '</div>' + histHtml;
+    }
+
+    function renderStaffResultOnly() {
+      const box = document.getElementById("staffResultSlot");
+      if (box) box.innerHTML = renderStaffResultHtml();
+      const cntEl = document.getElementById("staffCheckedCount");
+      if (cntEl && activeSession) {
+        const list = Object.values(participants);
+        const cnt = list.filter(p => getCheckinTime(p, activeSession.columnName)).length;
+        cntEl.textContent = cnt + " / " + list.length + " đã quét";
+      }
+    }
+
+    function renderStaffView(restartCam) {
+      const root = document.getElementById("appRoot");
+      const list = Object.values(participants);
+      const enabled = config.sessions.filter(s => s.enabled);
+
+      if (!activeSession) {
+        stopCamera();
+        const groups = {};
+        enabled.forEach(s => {
+          const g = s.group || "Khác";
+          if (!groups[g]) groups[g] = [];
+          groups[g].push(s);
+        });
+        let html = '<div class="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">' +
+          '<div class="mb-6"><p class="text-xs text-slate-500">Cán bộ điểm danh · ' + list.length + ' thí sinh trong hệ thống</p>' +
+          '<h1 class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Chọn mục điểm danh để mở camera quét QR</h1></div>';
+        for (const [gName, items] of Object.entries(groups)) {
+          html += '<section class="mb-8"><div class="pb-2 mb-3 border-b border-slate-200 flex justify-between"><h2 class="text-sm font-semibold text-slate-800">' + esc(gName) + '</h2><span class="text-xs text-slate-500">' + items.length + ' mục</span></div>' +
+            '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">';
+          items.forEach(s => {
+            const checked = list.filter(p => getCheckinTime(p, s.columnName)).length;
+            const pct = list.length ? Math.round((checked / list.length) * 100) : 0;
+            html += '<button type="button" onclick="selectSession(\\'' + esc(s.id) + '\\')" class="text-left bg-white border border-slate-200 hover:border-[#0B3D78] rounded-xl p-4 transition-colors min-h-[84px] flex flex-col justify-between">' +
+              '<div class="text-[15px] font-semibold text-slate-900">' + esc(s.label) + '</div>' +
+              '<div class="mt-3"><div class="flex justify-between text-xs text-slate-500 tabular-nums mb-1"><span>Đã điểm danh: <strong class="text-slate-800">' + checked + '</strong> / ' + list.length + '</span><span>' + pct + '%</span></div>' +
+              '<div class="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-[#0B3D78]" style="width:' + pct + '%"></div></div></div>' +
+            '</button>';
+          });
+          html += '</div></section>';
+        }
+        html += '</div>';
+        root.innerHTML = html;
+        return;
+      }
+
+      const checked = list.filter(p => getCheckinTime(p, activeSession.columnName)).length;
+      root.innerHTML =
+        '<div class="max-w-7xl mx-auto px-4 sm:px-6 py-5">' +
+          '<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-200">' +
+            '<div><div class="text-xs text-slate-500">Đang điểm danh · ' + esc(activeSession.group) + ' · <span id="staffCheckedCount" class="font-semibold text-slate-700 tabular-nums">' + checked + ' / ' + list.length + ' đã quét</span></div>' +
+            '<h1 class="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5">' + esc(activeSession.label) + '</h1></div>' +
+            '<button type="button" onclick="clearSession()" class="px-4 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800">← Đổi mục điểm danh</button>' +
+          '</div>' +
+          '<div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">' +
+            '<div class="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4">' +
+              '<div id="staffReader" class="qr-box rounded-xl overflow-hidden bg-slate-950 aspect-square max-h-[360px] mx-auto w-full"></div>' +
+              '<form onsubmit="event.preventDefault(); const i=document.getElementById(\\'staffManual\\'); if(i.value.trim()){ performCheckIn(i.value.trim()); i.value=\\'\\'; }" class="mt-4 pt-4 border-t border-slate-100 flex gap-2">' +
+                '<input id="staffManual" type="text" placeholder="Nhập mã thẻ (VD: E28001)..." class="flex-1 px-3.5 py-2.5 min-h-[44px] text-sm font-mono font-semibold uppercase border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:border-[#0B3D78]" />' +
+                '<button type="submit" class="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0B3D78] text-white text-sm font-semibold">Điểm danh</button>' +
+              '</form>' +
+            '</div>' +
+            '<div id="staffResultSlot" class="lg:col-span-7">' + renderStaffResultHtml() + '</div>' +
+          '</div>' +
+        '</div>';
+
+      if (restartCam) {
+        startCamera("staffReader", (code) => performCheckIn(code));
+      }
+    }
+
+    window.selectSession = function(id) {
+      activeSession = config.sessions.find(s => s.id === id) || null;
+      latestScan = null;
+      renderStaffView(true);
+    };
+
+    window.clearSession = function() {
+      activeSession = null;
+      latestScan = null;
+      renderStaffView(false);
+    };
+
+    // --- CONTESTANT VIEW ---
+    function lookupContestant(raw) {
+      const code = String(raw || "").trim().toUpperCase();
+      if (!code) return;
+      if (participants[code]) {
+        playTone("SUCCESS");
+        contestantCode = code;
+        contestantNotFound = "";
+      } else {
+        playTone("ERROR");
+        contestantCode = "";
+        contestantNotFound = code;
+      }
+      renderContestantResultOnly();
+    }
+
+    function renderContestantResultHtml() {
+      const p = contestantCode ? participants[contestantCode] : null;
+      if (contestantNotFound && !p) {
+        return '<div class="rounded-2xl bg-red-50 border border-red-200 p-5 text-red-900"><h2 class="font-bold">Không tìm thấy mã số thẻ "' + esc(contestantNotFound) + '"</h2><p class="text-sm mt-1">Vui lòng kiểm tra lại mã thẻ hoặc nhấn Đồng bộ.</p></div>';
+      }
+      if (!p) {
+        return '<div class="bg-white border border-slate-200 rounded-2xl p-8 text-center"><h2 class="text-base font-semibold text-slate-900">Quét mã QR trên thẻ để xem thông tin cá nhân</h2><p class="text-sm text-slate-500 mt-1">Hiển thị mã số thẻ, đề tài, phòng thi, xe di chuyển, quầy check-in và tiến trình điểm danh của bạn.</p></div>';
+      }
+
+      const regionLabel = isHCM(p.region) ? "TP. Hồ Chí Minh (HCM)" : (p.region || "Khu vực Tỉnh");
+      const topicsHtml = p.topics.length
+        ? p.topics.map((t, i) => '<li class="flex items-start gap-2 text-[15px] font-semibold text-slate-900"><span class="font-mono text-xs font-bold text-[#0B3D78] mt-1">0' + (i + 1) + '.</span><span>' + esc(t) + '</span></li>').join("")
+        : '<p class="text-sm text-slate-500 italic">Chưa gán thông tin đề tài</p>';
+
+      const extraFieldsHtml = config.contestantExtraFields.filter(f => f.enabled).map(f => {
+        const val = getFieldVal(p, f.columnName);
+        if (!val && !f.emptyText) return "";
+        return '<div class="pt-3 border-t border-slate-100"><dt class="text-xs text-slate-500">' + esc(f.label) + '</dt><dd class="text-sm font-semibold mt-0.5 ' + (val ? "text-slate-900" : "text-slate-500") + '">' + esc(val || f.emptyText) + '</dd></div>';
+      }).join("");
+
+      const steps = buildTimeline(p);
+      const done = steps.filter(s => s.state === "completed").length;
+      const req = steps.filter(s => s.state !== "skipped").length;
+      const pct = req ? Math.round((done / req) * 100) : 0;
+
+      const stepsHtml = steps.map(s => {
+        const badge = s.state === "completed"
+          ? '<span class="text-xs font-mono font-semibold text-emerald-700 tabular-nums">✓ Đã điểm danh · ' + esc(s.ts) + '</span>'
+          : s.state === "skipped"
+          ? '<span class="text-xs font-medium text-slate-500">Không tham gia giao lưu</span>'
+          : '<span class="text-xs text-slate-400">Chưa điểm danh</span>';
+        return '<li class="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-100 last:border-0">' +
+          '<div class="text-sm font-semibold ' + (s.state === "skipped" ? "text-slate-500" : "text-slate-900") + '">' + esc(s.label) + '</div>' +
+          '<div>' + badge + '</div></li>';
+      }).join("");
+
+      return '<div class="space-y-6">' +
+        '<section class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">' +
+          '<div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-200">' +
+            '<div><div class="text-xs text-slate-500">' + esc(p.role || "Thí sinh") + ' · Khu vực ' + esc(regionLabel) + '</div>' +
+            '<h2 class="text-2xl font-bold text-slate-900 mt-1">' + esc(p.name) + '</h2>' +
+            '<p class="text-sm text-slate-600 mt-0.5">' + esc(p.unit) + '</p></div>' +
+            '<div class="sm:text-right"><div class="text-xs text-slate-500">Mã số thẻ</div><div class="text-3xl font-mono font-bold text-red-600 tabular-nums">' + esc(p.cardCode) + '</div></div>' +
+          '</div>' +
+          '<div class="mt-5 rounded-xl bg-sky-50/75 border border-sky-200 p-4">' +
+            '<div class="text-xs font-semibold text-[#0B3D78] mb-2">Danh sách đề tài dự thi · Lĩnh vực: ' + esc(p.field) + '</div>' +
+            '<ul class="space-y-2">' + topicsHtml + '</ul>' +
+          '</div>' +
+          '<dl class="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">' +
+            '<div><dt class="text-xs text-slate-500">Lĩnh vực chính</dt><dd class="text-sm font-semibold text-slate-900 mt-0.5">' + esc(p.field || "Chưa cập nhật") + '</dd></div>' +
+            '<div><dt class="text-xs text-slate-500">Vai trò</dt><dd class="text-sm font-semibold text-slate-900 mt-0.5">' + esc(p.role || "Chưa cập nhật") + '</dd></div>' +
+            extraFieldsHtml +
+          '</dl>' +
+        '</section>' +
+        '<section class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">' +
+          '<div class="flex items-baseline justify-between gap-2 pb-3 border-b border-slate-200">' +
+            '<div><h3 class="text-lg font-bold text-slate-900">Tiến trình điểm danh của bạn</h3><p class="text-xs text-slate-500">Áp dụng cho khu vực ' + esc(regionLabel) + '</p></div>' +
+            '<span class="text-sm font-semibold text-[#0B3D78] tabular-nums">' + done + ' / ' + req + ' chặng</span>' +
+          '</div>' +
+          '<div class="mt-3 mb-4 w-full h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-emerald-600" style="width:' + pct + '%"></div></div>' +
+          '<ol>' + stepsHtml + '</ol>' +
+        '</section></div>';
+    }
+
+    function renderContestantResultOnly() {
+      const slot = document.getElementById("contestantResultSlot");
+      if (slot) slot.innerHTML = renderContestantResultHtml();
+    }
+
+    function renderContestantView(restartCam) {
+      const root = document.getElementById("appRoot");
+      const notice = config.contestantNotice
+        ? '<div class="mb-5 rounded-xl bg-sky-50 border border-sky-200 px-4 py-3 text-sm text-sky-950"><strong class="text-[#0B3D78]">Thông báo BTC: </strong>' + esc(config.contestantNotice) + '</div>'
+        : "";
+      root.innerHTML =
+        '<div class="max-w-7xl mx-auto px-4 sm:px-6 py-6">' +
+          '<div class="pb-4 mb-5 border-b border-slate-200"><p class="text-xs text-slate-500">Cổng tra cứu thí sinh · VCK Euréka 28 (2026)</p><h1 class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Tra cứu thông tin & Tiến trình điểm danh</h1></div>' +
+          notice +
+          '<div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">' +
+            '<div class="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4">' +
+              '<div id="contestantReader" class="qr-box rounded-xl overflow-hidden bg-slate-950 aspect-square max-h-[360px] mx-auto w-full"></div>' +
+              '<form onsubmit="event.preventDefault(); const i=document.getElementById(\\'contestantManual\\'); if(i.value.trim()){ lookupContestant(i.value.trim()); i.value=\\'\\'; }" class="mt-4 pt-4 border-t border-slate-100 flex gap-2">' +
+                '<input id="contestantManual" type="text" placeholder="Nhập mã số thẻ của bạn (VD: E28001)..." class="flex-1 px-3.5 py-2.5 min-h-[44px] text-sm font-mono font-semibold uppercase border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:border-[#0B3D78]" />' +
+                '<button type="submit" class="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0B3D78] text-white text-sm font-semibold">Xem</button>' +
+              '</form>' +
+            '</div>' +
+            '<div id="contestantResultSlot" class="lg:col-span-7">' + renderContestantResultHtml() + '</div>' +
+          '</div>' +
+        '</div>';
+      if (restartCam) {
+        startCamera("contestantReader", (code) => lookupContestant(code));
+      }
+    }
+
+    // --- ADMIN VIEW ---
+    function exportAdminCsv(mode) {
+      const list = Object.values(participants).filter(p => {
+        const ts = getCheckinTime(p, adminSessionCol);
+        if (adminRegionFilter === "hcm" && !isHCM(p.region)) return false;
+        if (adminRegionFilter === "tinh" && isHCM(p.region)) return false;
+        if (adminFieldFilter !== "all" && p.field !== adminFieldFilter) return false;
+        if (mode === "checked") return ts !== "";
+        if (mode === "unchecked") return ts === "";
+        return true;
+      });
+      const headers = ["Mã số thẻ","Họ và tên","Đơn vị","Vai trò","Lĩnh vực chính","Đề tài","Khu vực","SĐT","Phòng thi","Xe di chuyển","Trạng thái (" + adminSessionCol + ")","Thời gian"];
+      const escCsv = v => { const s = String(v == null ? "" : v); return /["\\n\\r,]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+      const lines = [headers.map(escCsv).join(",")].concat(list.map(p => {
+        const ts = getCheckinTime(p, adminSessionCol);
+        return [p.cardCode, p.name, p.unit, p.role, p.field, p.topics.join(" | "), p.region, p.phone, p.examRoom, p.bus || "Tự túc di chuyển", ts ? "Đã điểm danh" : "Chưa điểm danh", ts].map(escCsv).join(",");
+      }));
+      const blob = new Blob(["\\uFEFF" + lines.join("\\r\\n")], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "eureka28_" + norm(adminSessionCol).replace(/[^a-z0-9]+/g, "-") + "_" + mode + ".csv";
+      a.click();
+    }
+
+    function renderAdminView() {
+      stopCamera();
+      const root = document.getElementById("appRoot");
+      const list = Object.values(participants);
+      const q = norm(adminSearch);
+      const filtered = list.filter(p => {
+        const ts = getCheckinTime(p, adminSessionCol);
+        if (adminStatusFilter === "checked" && !ts) return false;
+        if (adminStatusFilter === "unchecked" && ts) return false;
+        if (adminRegionFilter === "hcm" && !isHCM(p.region)) return false;
+        if (adminRegionFilter === "tinh" && isHCM(p.region)) return false;
+        if (adminFieldFilter !== "all" && p.field !== adminFieldFilter) return false;
+        if (q && !norm(p.cardCode + " " + p.name + " " + p.unit + " " + p.topics.join(" ")).includes(q)) return false;
+        return true;
+      });
+
+      const base = window.location.origin + window.location.pathname;
+      const tabBtn = (id, label) => '<button type="button" onclick="adminTab=\\'' + id + '\\'; renderAdminView();" class="px-3.5 py-2 text-sm font-semibold rounded-lg ' + (adminTab === id ? "bg-white text-slate-900 shadow-sm" : "text-slate-600") + '">' + label + '</button>';
+
+      let body = "";
+      if (adminTab === "stats") {
+        const cards = config.sessions.map(s => {
+          const c = list.filter(p => getCheckinTime(p, s.columnName)).length;
+          const pct = list.length ? Math.round((c / list.length) * 100) : 0;
+          const active = s.columnName === adminSessionCol;
+          return '<button type="button" onclick="adminSessionCol=\\'' + esc(s.columnName) + '\\'; renderAdminView();" class="text-left p-3 rounded-xl border ' + (active ? "border-[#0B3D78] bg-sky-50" : "border-slate-200 bg-white") + '">' +
+            '<div class="flex justify-between text-sm font-semibold"><span>' + esc(s.label) + '</span><span class="font-mono tabular-nums">' + c + '/' + list.length + '</span></div>' +
+            '<div class="mt-2 w-full h-1.5 bg-slate-100 rounded-full overflow-hidden"><div class="h-full ' + (active ? "bg-[#0B3D78]" : "bg-emerald-600") + '" style="width:' + pct + '%"></div></div>' +
+          '</button>';
+        }).join("");
+
+        const rowsHtml = filtered.slice(0, 200).map(p => {
+          const ts = getCheckinTime(p, adminSessionCol);
+          return '<tr class="border-b border-slate-100 hover:bg-slate-50 text-sm">' +
+            '<td class="py-2.5 px-4 font-mono font-bold text-red-600 whitespace-nowrap">' + esc(p.cardCode) + '</td>' +
+            '<td class="py-2.5 px-4"><div class="font-semibold text-slate-900">' + esc(p.name) + '</div><div class="text-xs text-slate-500">' + esc(p.unit) + '</div></td>' +
+            '<td class="py-2.5 px-4 text-xs text-slate-600">' + esc(p.region || "—") + '</td>' +
+            '<td class="py-2.5 px-4 text-xs whitespace-nowrap">' + (ts ? '<span class="font-mono font-semibold text-emerald-700">' + esc(ts) + '</span>' : '<span class="font-semibold text-red-600">Chưa điểm danh</span>') + '</td>' +
+          '</tr>';
+        }).join("");
+
+        body =
+          '<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 mb-6">' + cards + '</div>' +
+          '<div class="bg-white border border-slate-200 rounded-2xl overflow-hidden">' +
+            '<div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">' +
+              '<div class="font-bold text-slate-900">Chi tiết: ' + esc(adminSessionCol) + ' (' + filtered.length + ' thí sinh)</div>' +
+              '<div class="flex flex-wrap gap-2">' +
+                '<button type="button" onclick="exportAdminCsv(\\'unchecked\\')" class="px-3 py-2 rounded-lg bg-red-600 text-white text-xs font-semibold">Xuất chưa điểm danh (.csv)</button>' +
+                '<button type="button" onclick="exportAdminCsv(\\'checked\\')" class="px-3 py-2 rounded-lg bg-emerald-700 text-white text-xs font-semibold">Xuất đã điểm danh (.csv)</button>' +
+                '<button type="button" onclick="exportAdminCsv(\\'all\\')" class="px-3 py-2 rounded-lg border border-slate-300 text-slate-800 text-xs font-semibold">Xuất toàn bộ</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="p-4 border-b border-slate-100 flex flex-wrap gap-2">' +
+              '<select onchange="adminStatusFilter=this.value; renderAdminView();" class="px-3 py-2 text-xs border border-slate-200 rounded-lg">' +
+                '<option value="unchecked"' + (adminStatusFilter==="unchecked"?" selected":"") + '>Chưa điểm danh</option>' +
+                '<option value="checked"' + (adminStatusFilter==="checked"?" selected":"") + '>Đã điểm danh</option>' +
+                '<option value="all"' + (adminStatusFilter==="all"?" selected":"") + '>Tất cả trạng thái</option>' +
+              '</select>' +
+              '<select onchange="adminRegionFilter=this.value; renderAdminView();" class="px-3 py-2 text-xs border border-slate-200 rounded-lg">' +
+                '<option value="all"' + (adminRegionFilter==="all"?" selected":"") + '>Tất cả khu vực</option>' +
+                '<option value="tinh"' + (adminRegionFilter==="tinh"?" selected":"") + '>Khu vực Tỉnh</option>' +
+                '<option value="hcm"' + (adminRegionFilter==="hcm"?" selected":"") + '>Khu vực TP.HCM</option>' +
+              '</select>' +
+              '<input type="text" value="' + esc(adminSearch) + '" oninput="adminSearch=this.value; renderAdminView();" placeholder="Tìm mã thẻ, họ tên, đơn vị..." class="flex-1 min-w-[200px] px-3 py-2 text-xs border border-slate-200 rounded-lg" />' +
+            '</div>' +
+            '<div class="overflow-x-auto"><table class="w-full text-left"><thead><tr class="bg-slate-50 border-b border-slate-200 text-xs text-slate-600"><th class="py-2.5 px-4">Mã thẻ</th><th class="py-2.5 px-4">Họ tên / Đơn vị</th><th class="py-2.5 px-4">Khu vực</th><th class="py-2.5 px-4">Trạng thái</th></tr></thead><tbody>' +
+            (rowsHtml || '<tr><td colspan="4" class="py-8 text-center text-sm text-slate-500">Không có dữ liệu phù hợp.</td></tr>') +
+            '</tbody></table></div></div>';
+      } else if (adminTab === "config") {
+        const sList = config.sessions.map((s, idx) =>
+          '<label class="flex items-center gap-2.5 py-2 border-b border-slate-100 text-sm"><input type="checkbox" ' + (s.enabled ? "checked" : "") + ' onchange="config.sessions[' + idx + '].enabled=this.checked; saveConfigLocal();" class="w-4 h-4 accent-[#0B3D78]" /><span>' + esc(s.label) + '</span></label>'
+        ).join("");
+        const fList = config.contestantExtraFields.map((f, idx) =>
+          '<label class="flex items-center gap-2.5 py-2 border-b border-slate-100 text-sm"><input type="checkbox" ' + (f.enabled ? "checked" : "") + ' onchange="config.contestantExtraFields[' + idx + '].enabled=this.checked; saveConfigLocal();" class="w-4 h-4 accent-[#0B3D78]" /><span>' + esc(f.label) + ' <span class="text-xs text-slate-400">(' + esc(f.columnName) + ')</span></span></label>'
+        ).join("");
+        body =
+          '<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">' +
+            '<div class="bg-white border border-slate-200 rounded-2xl p-5"><h2 class="font-bold text-slate-900 mb-3">Mục điểm danh (Cán bộ)</h2>' + sList + '</div>' +
+            '<div class="bg-white border border-slate-200 rounded-2xl p-5"><h2 class="font-bold text-slate-900 mb-3">Trường hiển thị thêm (Thí sinh)</h2>' +
+              '<div class="mb-3"><label class="text-xs font-semibold text-slate-700">Thông báo BTC cho thí sinh</label><input type="text" value="' + esc(config.contestantNotice || "") + '" onchange="config.contestantNotice=this.value; saveConfigLocal();" class="mt-1 w-full px-3 py-2 text-xs border border-slate-200 rounded-lg" /></div>' +
+              fList +
+              '<button type="button" onclick="pushConfigRemote()" class="mt-4 px-4 py-2.5 rounded-xl bg-[#0B3D78] text-white text-xs font-semibold">Lưu cấu hình lên Google Sheet</button>' +
+            '</div>' +
+          '</div>';
+      } else {
+        body =
+          '<div class="space-y-6">' +
+            '<div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">' +
+              '<h2 class="font-bold text-slate-900">Đường link chia sẻ trực tiếp</h2>' +
+              '<div class="text-xs font-mono bg-slate-50 p-3 rounded-lg border border-slate-200">Thí sinh: ' + esc(base + "#/thi-sinh?kiosk=1") + '</div>' +
+              '<div class="text-xs font-mono bg-slate-50 p-3 rounded-lg border border-slate-200">Cán bộ điểm danh: ' + esc(base + "#/diem-danh?kiosk=1") + '</div>' +
+              '<div class="text-xs font-mono bg-slate-50 p-3 rounded-lg border border-slate-200">Quản trị BTC: ' + esc(base + "#/quan-tri") + '</div>' +
+            '</div>' +
+            '<div class="bg-white border border-slate-200 rounded-2xl p-5">' +
+              '<div class="flex justify-between items-center mb-3"><h2 class="font-bold text-slate-900">Mã Google Apps Script (Code.gs)</h2><button type="button" onclick="navigator.clipboard.writeText(APPS_SCRIPT_TEMPLATE); this.textContent=\\'Đã copy!\\';" class="px-3.5 py-2 rounded-lg bg-[#0B3D78] text-white text-xs font-semibold">Copy Code.gs</button></div>' +
+              '<pre class="p-4 rounded-xl bg-slate-950 text-slate-100 text-xs font-mono overflow-x-auto max-h-80"><code>' + esc(APPS_SCRIPT_TEMPLATE) + '</code></pre>' +
+            '</div>' +
+          '</div>';
+      }
+
+      root.innerHTML =
+        '<div class="max-w-7xl mx-auto px-4 sm:px-6 py-6">' +
+          '<div class="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 mb-6 border-b border-slate-200">' +
+            '<div><p class="text-xs text-slate-500">Ban Tổ chức · VCK Euréka 28 (2026)</p><h1 class="text-2xl font-bold text-slate-900 mt-1">Quản trị & Thống kê điểm danh</h1></div>' +
+            '<div class="flex gap-1 p-1 bg-slate-100 rounded-xl">' + tabBtn("stats", "Thống kê & Xuất DS") + tabBtn("config", "Cấu hình") + tabBtn("deploy", "Link & Code.gs") + '</div>' +
+          '</div>' +
+          (connectionError ? '<div class="mb-5 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-900">' + esc(connectionError) + '</div>' : '') +
+          body +
+        '</div>';
+    }
+
+    window.pushConfigRemote = async function() {
+      saveConfigLocal();
+      try {
+        await fetch(config.apiUrl, {
+          method: "POST",
+          redirect: "follow",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "saveConfig", config })
+        });
+      } catch (e) {}
+    };
+
+    function parseLocation() {
+      const hash = (window.location.hash || "#/diem-danh").replace(/^#\\/?/, "");
+      const [path, query] = hash.split("?");
+      const hp = new URLSearchParams(query || "");
+      const sp = new URLSearchParams(window.location.search);
+      isKiosk = hp.get("kiosk") === "1" || sp.get("kiosk") === "1";
+      const code = hp.get("code") || sp.get("code") || "";
+      if (code) contestantCode = code.trim().toUpperCase();
+      if (path === "thi-sinh") currentRoute = "thi-sinh";
+      else if (path === "quan-tri") currentRoute = "quan-tri";
+      else currentRoute = "diem-danh";
+    }
+
+    function updateNavUi() {
+      const dNav = document.getElementById("desktopNav");
+      const mNav = document.getElementById("mobileNav");
+      if (dNav) dNav.style.display = isKiosk ? "none" : "";
+      if (mNav) mNav.style.display = isKiosk ? "none" : "";
+      document.querySelectorAll(".nav-link").forEach(a => {
+        const active = a.getAttribute("data-nav") === currentRoute;
+        a.className = "nav-link h-full inline-flex items-center border-b-2 whitespace-nowrap " +
+          (active ? "border-[#0B3D78] text-[#0B3D78] font-semibold" : "border-transparent text-slate-600 hover:text-slate-900");
+      });
+      document.querySelectorAll(".nav-link-m").forEach(a => {
+        const active = a.getAttribute("data-nav") === currentRoute;
+        a.className = "nav-link-m flex items-center justify-center " + (active ? "text-[#0B3D78]" : "text-slate-500");
+      });
+    }
+
+    function renderCurrentView(restartCam) {
+      updateNavUi();
+      if (currentRoute === "diem-danh") renderStaffView(restartCam);
+      else if (currentRoute === "thi-sinh") renderContestantView(restartCam);
+      else renderAdminView();
+    }
+
+    window.addEventListener("hashchange", () => {
+      parseLocation();
+      renderCurrentView(true);
+    });
+
+    window.onload = function() {
+      parseLocation();
+      renderCurrentView(true);
+      syncDatabase(false);
+      setInterval(() => syncDatabase(true), 30000);
+    };
+  <\/script>
+</body>
+</html>`;
+}
