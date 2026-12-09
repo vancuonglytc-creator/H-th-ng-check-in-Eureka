@@ -21,6 +21,15 @@ export function normalizeText(str: string | undefined | null): string {
     .replace(/đ/g, 'd');
 }
 
+export function normalizeFieldKey(str: string | undefined | null): string {
+  return String(str || '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*,\s*/g, ', ')
+    .replace(/\s*-\s*/g, ' - ')
+    .trim()
+    .toLocaleLowerCase('vi');
+}
+
 export function isHcmRegion(region: string | undefined): boolean {
   const norm = normalizeText(region);
   if (!norm) return false;

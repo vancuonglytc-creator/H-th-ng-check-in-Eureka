@@ -28,6 +28,7 @@ import {
   exportToCsv,
   getParticipantCheckinTime,
   isHcmRegion,
+  normalizeFieldKey,
   normalizeText,
 } from '../utils/helpers';
 
@@ -93,11 +94,34 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const participantList = useMemo(() => Object.values(participants), [participants]);
 
   const uniqueFields = useMemo(() => {
-    const set = new Set<string>();
+    const fieldMap = new Map<string, string>();
+    const countUpper = (s: string) =>
+      Array.from(s).filter((ch) => ch !== ch.toLocaleLowerCase('vi')).length;
+
     participantList.forEach((p) => {
-      if (p.field) set.add(p.field);
+      const cleaned = String(p.field || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!cleaned) return;
+      const key = normalizeFieldKey(cleaned);
+      const existing = fieldMap.get(key);
+      if (!existing) {
+        fieldMap.set(key, cleaned);
+      } else {
+        // Prefer properly capitalized Vietnamese label (e.g. "Sinh học" over "sinh học")
+        const curUpper = countUpper(cleaned);
+        const prevUpper = countUpper(existing);
+        const curAllUpper = cleaned === cleaned.toLocaleUpperCase('vi');
+        const prevAllUpper = existing === existing.toLocaleUpperCase('vi');
+        if ((!curAllUpper && prevAllUpper) || (!curAllUpper && curUpper > prevUpper)) {
+          fieldMap.set(key, cleaned);
+        }
+      }
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
+
+    return Array.from(fieldMap.entries())
+      .map(([key, label]) => ({ key, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'vi'));
   }, [participantList]);
 
   const regionCounts = useMemo(() => {
@@ -146,7 +170,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       if (regionFilter === 'hcm' && !isHCM) return false;
       if (regionFilter === 'tinh' && isHCM) return false;
 
-      if (fieldFilter !== 'all' && p.field !== fieldFilter) return false;
+      if (fieldFilter !== 'all' && normalizeFieldKey(p.field) !== fieldFilter) return false;
 
       if (q) {
         const haystack = normalizeText(
@@ -164,7 +188,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       const isHCM = isHcmRegion(p.region);
       if (regionFilter === 'hcm' && !isHCM) return false;
       if (regionFilter === 'tinh' && isHCM) return false;
-      if (fieldFilter !== 'all' && p.field !== fieldFilter) return false;
+      if (fieldFilter !== 'all' && normalizeFieldKey(p.field) !== fieldFilter) return false;
 
       if (mode === 'checked') return ts !== '';
       if (mode === 'unchecked') return ts === '';
@@ -681,10 +705,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     onChange={(e) => setFieldFilter(e.target.value)}
                     className="px-3 py-2 text-xs font-medium border border-slate-200 rounded-lg bg-slate-50 text-slate-800 max-w-[200px] focus:outline-none focus:border-[#0B3D78]"
                   >
-                    <option value="all">Tất cả lĩnh vực</option>
+                    <option value="all">Tất cả lĩnh vực ({uniqueFields.length})</option>
                     {uniqueFields.map((f) => (
-                      <option key={f} value={f}>
-                        {f}
+                      <option key={f.key} value={f.key}>
+                        {f.label}
                       </option>
                     ))}
                   </select>

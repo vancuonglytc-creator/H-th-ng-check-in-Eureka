@@ -123,6 +123,15 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
         .replace(/đ/g, "d");
     }
 
+    function fieldKey(str) {
+      return String(str || "")
+        .replace(/\\s+/g, " ")
+        .replace(/\\s*,\\s*/g, ", ")
+        .replace(/\\s*-\\s*/g, " - ")
+        .trim()
+        .toLocaleLowerCase("vi");
+    }
+
     function isHCM(region) {
       const n = norm(region);
       return n === "hcm" || n.includes("hcm") || n.includes("ho chi minh");
@@ -678,7 +687,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
         const ts = getCheckinTime(p, adminSessionCol);
         if (adminRegionFilter === "hcm" && !isHCM(p.region)) return false;
         if (adminRegionFilter === "tinh" && isHCM(p.region)) return false;
-        if (adminFieldFilter !== "all" && p.field !== adminFieldFilter) return false;
+        if (adminFieldFilter !== "all" && fieldKey(p.field) !== adminFieldFilter) return false;
         if (mode === "checked") return ts !== "";
         if (mode === "unchecked") return ts === "";
         return true;
@@ -701,13 +710,26 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       const root = document.getElementById("appRoot");
       const list = Object.values(participants);
       const q = norm(adminSearch);
+      const fieldMap = new Map();
+      const countUp = s => Array.from(s).filter(ch => ch !== ch.toLocaleLowerCase("vi")).length;
+      list.forEach(p => {
+        const cleaned = String(p.field || "").replace(/\\s+/g, " ").trim();
+        if (!cleaned) return;
+        const k = fieldKey(cleaned);
+        const prev = fieldMap.get(k);
+        if (!prev || countUp(cleaned) > countUp(prev)) fieldMap.set(k, cleaned);
+      });
+      const uniqueFields = Array.from(fieldMap.entries())
+        .map(([key, label]) => ({ key, label }))
+        .sort((a, b) => a.label.localeCompare(b.label, "vi"));
+
       const filtered = list.filter(p => {
         const ts = getCheckinTime(p, adminSessionCol);
         if (adminStatusFilter === "checked" && !ts) return false;
         if (adminStatusFilter === "unchecked" && ts) return false;
         if (adminRegionFilter === "hcm" && !isHCM(p.region)) return false;
         if (adminRegionFilter === "tinh" && isHCM(p.region)) return false;
-        if (adminFieldFilter !== "all" && p.field !== adminFieldFilter) return false;
+        if (adminFieldFilter !== "all" && fieldKey(p.field) !== adminFieldFilter) return false;
         if (q && !norm(p.cardCode + " " + p.name + " " + p.unit + " " + p.topics.join(" ")).includes(q)) return false;
         return true;
       });
@@ -758,6 +780,10 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
                 '<option value="all"' + (adminRegionFilter==="all"?" selected":"") + '>Tất cả khu vực</option>' +
                 '<option value="tinh"' + (adminRegionFilter==="tinh"?" selected":"") + '>Khu vực Tỉnh</option>' +
                 '<option value="hcm"' + (adminRegionFilter==="hcm"?" selected":"") + '>Khu vực TP.HCM</option>' +
+              '</select>' +
+              '<select onchange="adminFieldFilter=this.value; renderAdminView();" class="px-3 py-2 text-xs border border-slate-200 rounded-lg max-w-[200px]">' +
+                '<option value="all"' + (adminFieldFilter==="all"?" selected":"") + '>Tất cả lĩnh vực (' + uniqueFields.length + ')</option>' +
+                uniqueFields.map(f => '<option value="' + esc(f.key) + '"' + (adminFieldFilter===f.key?" selected":"") + '>' + esc(f.label) + '</option>').join("") +
               '</select>' +
               '<input type="text" value="' + esc(adminSearch) + '" oninput="adminSearch=this.value; renderAdminView();" placeholder="Tìm mã thẻ, họ tên, đơn vị..." class="flex-1 min-w-[200px] px-3 py-2 text-xs border border-slate-200 rounded-lg" />' +
             '</div>' +
