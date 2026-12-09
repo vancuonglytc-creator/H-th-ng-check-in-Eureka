@@ -144,6 +144,11 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       return n === "hcm" || n.includes("hcm") || n.includes("ho chi minh");
     }
 
+    function isTinh(region) {
+      const n = norm(region);
+      return n === "tinh" || n.includes("tinh");
+    }
+
     function isNoExchange(val) {
       const n = norm(val);
       return n === "khong" || n === "no" || n === "0" || n === "false" || n === "k";
@@ -224,6 +229,57 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
         return norm(getFieldVal(p, "Giao lưu Eureka ngày 12/12")) === "co";
       }
       return true;
+    }
+
+    const FEE_COLS = ["2tr5", "1tr", "500k", "Free"];
+
+    function isFeeTrackedRole(role) {
+      const r = norm(role).replace(/\\s+/g, " ");
+      if (!r) return false;
+      return (
+        r.includes("thi sinh") ||
+        r.includes("gvhd") ||
+        r.includes("giang vien huong dan") ||
+        r.includes("dai dien don vi") ||
+        r.includes("phu huynh")
+      );
+    }
+
+    function getFeeStatus(p) {
+      if (!p) return null;
+      const role = p.role || getFieldVal(p, "Vai trò");
+      if (!isFeeTrackedRole(role)) return null;
+
+      const region = p.region || getFieldVal(p, "Khu vực");
+      const hcm = isHCM(region);
+      const tinh = !hcm && isTinh(region);
+
+      const btcArranged = norm(getFieldVal(p, "Sinh hoạt theo bố trí của BTC")) === "co";
+      const exchange1212 = norm(getFieldVal(p, "Giao lưu Eureka ngày 12/12")) === "co";
+
+      let mode = null;
+      if (tinh && btcArranged) mode = "tinh";
+      else if (hcm && exchange1212) mode = "hcm";
+      if (!mode) return null;
+
+      const paidTiers = [];
+      let hasFalse = false;
+      for (const col of FEE_COLS) {
+        const val = norm(getFieldVal(p, col));
+        if (val === "true") paidTiers.push(col);
+        else if (val === "false") hasFalse = true;
+      }
+
+      if (paidTiers.length > 0) {
+        return { paid: true, label: "Đã đóng kinh phí sinh hoạt", tier: paidTiers.join(", ") };
+      }
+      if (hasFalse) {
+        return {
+          paid: false,
+          label: mode === "hcm" ? "Chưa đóng kinh phí tham gia giao lưu" : "Chưa đóng kinh phí"
+        };
+      }
+      return null;
     }
 
     function normalizeRecord(codeKey, raw) {
@@ -508,12 +564,19 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
           if (!val && !f.emptyText) return "";
           return '<div class="pt-2.5 border-t border-slate-100"><dt class="text-xs text-slate-500">' + esc(f.label) + '</dt><dd class="text-sm font-semibold mt-0.5 ' + (val ? "text-slate-900" : "text-slate-500") + '">' + esc(val || f.emptyText) + '</dd></div>';
         }).join("");
+        const fee = getFeeStatus(p);
+        const feeHtml = fee
+          ? (fee.paid
+              ? '<div class="rounded-xl bg-emerald-100/80 border border-emerald-300 px-4 py-3 flex items-center justify-between gap-3"><div class="text-sm sm:text-[15px] font-bold text-emerald-900">✓ ' + esc(fee.label) + '</div>' + (fee.tier ? '<span class="text-xs font-mono font-semibold text-emerald-800 shrink-0">Mức: ' + esc(fee.tier) + '</span>' : '') + '</div>'
+              : '<div class="rounded-xl bg-red-600 px-4 py-3.5 text-white shadow-sm text-sm sm:text-base font-bold">⚠ ' + esc(fee.label) + '</div>')
+          : "";
         details =
           '<div class="mt-5 space-y-4">' +
             '<div class="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">' +
               '<div><div class="text-xs text-slate-500">Họ và tên</div><div class="text-2xl font-bold text-slate-900">' + esc(p.name) + '</div></div>' +
               '<div class="sm:text-right"><div class="text-xs text-slate-500">Mã số thẻ</div><div class="text-3xl font-mono font-bold text-red-600 tabular-nums">' + esc(p.cardCode) + '</div></div>' +
             '</div>' +
+            feeHtml +
             '<div class="rounded-xl bg-white border border-sky-200 p-4">' +
               '<div class="text-xs font-semibold text-[#0B3D78] mb-2">Danh sách đề tài dự thi (' + p.topics.length + ')</div>' +
               '<ul class="space-y-2">' + topicItems + '</ul>' +

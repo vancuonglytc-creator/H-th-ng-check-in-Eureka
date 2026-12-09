@@ -16,6 +16,7 @@ import type {
 } from '../types/eureka';
 import {
   getParticipantCheckinTime,
+  getParticipantFeeStatus,
   getParticipantFieldValue,
   isParticipantEligibleForSession,
 } from '../utils/helpers';
@@ -292,6 +293,34 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                       </div>
                     </div>
                   </div>
+
+                  {/* Fee Payment Status Banner */}
+                  {(() => {
+                    const feeStatus = getParticipantFeeStatus(latestResult.participant!);
+                    if (!feeStatus) return null;
+                    return feeStatus.paid ? (
+                      <div className="rounded-xl bg-emerald-100/80 border border-emerald-300 px-4 py-3 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5">
+                          <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+                          <span className="text-sm sm:text-[15px] font-bold text-emerald-900">
+                            {feeStatus.label}
+                          </span>
+                        </div>
+                        {feeStatus.tier && (
+                          <span className="text-xs font-mono font-semibold text-emerald-800 shrink-0">
+                            Mức: {feeStatus.tier}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="rounded-xl bg-red-600 px-4 py-3.5 flex items-center gap-3 text-white shadow-sm">
+                        <AlertTriangle className="w-5 h-5 text-white shrink-0" />
+                        <span className="text-sm sm:text-base font-bold tracking-tight">
+                          {feeStatus.label}
+                        </span>
+                      </div>
+                    );
+                  })()}
 
                   {/* Highlighted Topics List */}
                   <div className="rounded-xl bg-white border border-sky-200 p-4">

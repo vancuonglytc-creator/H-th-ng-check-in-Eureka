@@ -126,6 +126,89 @@ export function getSessionEligibilityDescription(columnName: string): string | n
   return null;
 }
 
+export function isTinhRegion(region: string | undefined): boolean {
+  const norm = normalizeText(region);
+  if (!norm) return false;
+  return norm === 'tinh' || norm.includes('tinh');
+}
+
+export interface FeeStatusInfo {
+  paid: boolean;
+  label: string;
+  tier?: string;
+}
+
+const FEE_COLUMNS = ['2tr5', '1tr', '500k', 'Free'] as const;
+
+function isFeeTrackedRole(role: string | undefined): boolean {
+  const norm = normalizeText(role).replace(/\s+/g, ' ');
+  if (!norm) return false;
+  return (
+    norm.includes('thi sinh') ||
+    norm.includes('gvhd') ||
+    norm.includes('giang vien huong dan') ||
+    norm.includes('dai dien don vi') ||
+    norm.includes('phu huynh')
+  );
+}
+
+export function getParticipantFeeStatus(
+  participant: ParticipantRecord
+): FeeStatusInfo | null {
+  const role = participant.role || getParticipantFieldValue(participant, 'Vai trò');
+  if (!isFeeTrackedRole(role)) return null;
+
+  const region = participant.region || getParticipantFieldValue(participant, 'Khu vực');
+  const isHCM = isHcmRegion(region);
+  const isTinh = !isHCM && isTinhRegion(region);
+
+  const btcArranged =
+    normalizeText(getParticipantFieldValue(participant, 'Sinh hoạt theo bố trí của BTC')) === 'co';
+  const exchange1212 =
+    normalizeText(getParticipantFieldValue(participant, 'Giao lưu Eureka ngày 12/12')) === 'co';
+
+  let mode: 'tinh' | 'hcm' | null = null;
+  if (isTinh && btcArranged) {
+    mode = 'tinh';
+  } else if (isHCM && exchange1212) {
+    mode = 'hcm';
+  }
+
+  if (!mode) return null;
+
+  const paidTiers: string[] = [];
+  let hasFalse = false;
+
+  for (const col of FEE_COLUMNS) {
+    const val = normalizeText(getParticipantFieldValue(participant, col));
+    if (val === 'true') {
+      paidTiers.push(col);
+    } else if (val === 'false') {
+      hasFalse = true;
+    }
+  }
+
+  if (paidTiers.length > 0) {
+    return {
+      paid: true,
+      label: 'Đã đóng kinh phí sinh hoạt',
+      tier: paidTiers.join(', '),
+    };
+  }
+
+  if (hasFalse) {
+    return {
+      paid: false,
+      label:
+        mode === 'hcm'
+          ? 'Chưa đóng kinh phí tham gia giao lưu'
+          : 'Chưa đóng kinh phí',
+    };
+  }
+
+  return null;
+}
+
 export function isParticipantEligibleForSession(
   participant: ParticipantRecord,
   columnName: string
