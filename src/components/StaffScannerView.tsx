@@ -14,7 +14,11 @@ import type {
   ScanResultPayload,
   SystemConfig,
 } from '../types/eureka';
-import { getParticipantCheckinTime, getParticipantFieldValue } from '../utils/helpers';
+import {
+  getParticipantCheckinTime,
+  getParticipantFieldValue,
+  isParticipantEligibleForSession,
+} from '../utils/helpers';
 import { QrCameraScanner } from './QrCameraScanner';
 
 interface StaffScannerViewProps {
@@ -57,12 +61,15 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
 
   const participantList = useMemo(() => Object.values(participants), [participants]);
 
-  const getSessionCount = (columnName: string) => {
+  const getSessionStats = (columnName: string) => {
     let checked = 0;
+    let total = 0;
     for (const p of participantList) {
+      if (!isParticipantEligibleForSession(p, columnName)) continue;
+      total += 1;
       if (getParticipantCheckinTime(p, columnName) !== '') checked += 1;
     }
-    return checked;
+    return { checked, total };
   };
 
   const handleSelectSession = (session: CheckInSessionConfig) => {
@@ -107,8 +114,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                 {sessions.map((session) => {
-                  const checkedCount = getSessionCount(session.columnName);
-                  const total = participantList.length;
+                  const { checked: checkedCount, total } = getSessionStats(session.columnName);
                   const pct = total > 0 ? Math.round((checkedCount / total) * 100) : 0;
 
                   return (
@@ -155,7 +161,9 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
   }
 
   // STEP 2: ACTIVE CONTINUOUS QR SCANNER FOR SELECTED SESSION
-  const currentCheckedCount = getSessionCount(activeSession.columnName);
+  const { checked: currentCheckedCount, total: currentEligibleTotal } = getSessionStats(
+    activeSession.columnName
+  );
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
@@ -168,7 +176,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
             <span>{activeSession.group}</span>
             <span aria-hidden="true">·</span>
             <span className="tabular-nums font-medium text-slate-700">
-              {currentCheckedCount} / {participantList.length} đã quét
+              {currentCheckedCount} / {currentEligibleTotal} đã quét
             </span>
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5">

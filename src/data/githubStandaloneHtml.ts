@@ -172,8 +172,58 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       if (col === "Khu vực") return String(p.region || (p.extra && p.extra["Khu vực"]) || "").trim();
       if (col === "Giao lưu Eureka ngày 12/12") return String(p.exchange1212 || (p.extra && p.extra["Giao lưu Eureka ngày 12/12"]) || "").trim();
       if (col === "Số điện thoại") return String(p.phone || (p.extra && p.extra["Số điện thoại"]) || "").trim();
-      if (p.extra && p.extra[col] != null) return String(p.extra[col]).trim();
+      if (p.extra) {
+        if (p.extra[col] != null) return String(p.extra[col]).trim();
+        const target = norm(col).replace(/\\s+/g, " ");
+        for (const [k, v] of Object.entries(p.extra)) {
+          if (norm(k).replace(/\\s+/g, " ") === target) return String(v || "").trim();
+        }
+      }
       return "";
+    }
+
+    const BTC_ARRANGED_SESSIONS = new Set([
+      "checkin nhan ks",
+      "diem danh an toi 10/12",
+      "diem danh len xe sang 11/12",
+      "diem danh len xe trua 11/12",
+      "diem danh len xe chieu 11/12",
+      "diem danh len xe chieu 11/12 (di choi)",
+      "diem danh len xe ve khach san toi 11/12",
+      "diem danh len xe sang 13/12"
+    ]);
+    const GALA_DINNER_SESSIONS = new Set(["diem danh tiec toi 11/12"]);
+    const EXCHANGE_1212_SESSIONS = new Set([
+      "diem danh tham quan sang 12/12",
+      "diem danh ve trua 12/12"
+    ]);
+
+    function getEligibilityRule(col) {
+      const nc = norm(col).replace(/\\s+/g, " ");
+      if (BTC_ARRANGED_SESSIONS.has(nc) || nc.startsWith("diem danh len xe chieu 11/12")) {
+        return 'Lọc theo cột "Sinh hoạt theo bố trí của BTC" = Có';
+      }
+      if (GALA_DINNER_SESSIONS.has(nc)) {
+        return 'Lọc theo cột "Dự tiệc chiêu đãi tối 11/12" = TRUE';
+      }
+      if (EXCHANGE_1212_SESSIONS.has(nc)) {
+        return 'Lọc theo cột "Giao lưu Eureka ngày 12/12" = Có';
+      }
+      return "";
+    }
+
+    function isEligibleForSession(p, col) {
+      const nc = norm(col).replace(/\\s+/g, " ");
+      if (BTC_ARRANGED_SESSIONS.has(nc) || nc.startsWith("diem danh len xe chieu 11/12")) {
+        return norm(getFieldVal(p, "Sinh hoạt theo bố trí của BTC")) === "co";
+      }
+      if (GALA_DINNER_SESSIONS.has(nc)) {
+        return norm(getFieldVal(p, "Dự tiệc chiêu đãi tối 11/12")) === "true";
+      }
+      if (EXCHANGE_1212_SESSIONS.has(nc)) {
+        return norm(getFieldVal(p, "Giao lưu Eureka ngày 12/12")) === "co";
+      }
+      return true;
     }
 
     function normalizeRecord(codeKey, raw) {
@@ -500,9 +550,9 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       if (box) box.innerHTML = renderStaffResultHtml();
       const cntEl = document.getElementById("staffCheckedCount");
       if (cntEl && activeSession) {
-        const list = Object.values(participants);
-        const cnt = list.filter(p => getCheckinTime(p, activeSession.columnName)).length;
-        cntEl.textContent = cnt + " / " + list.length + " đã quét";
+        const eligible = Object.values(participants).filter(p => isEligibleForSession(p, activeSession.columnName));
+        const cnt = eligible.filter(p => getCheckinTime(p, activeSession.columnName)).length;
+        cntEl.textContent = cnt + " / " + eligible.length + " đã quét";
       }
     }
 
@@ -526,11 +576,12 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
           html += '<section class="mb-8"><div class="pb-2 mb-3 border-b border-slate-200 flex justify-between"><h2 class="text-sm font-semibold text-slate-800">' + esc(gName) + '</h2><span class="text-xs text-slate-500">' + items.length + ' mục</span></div>' +
             '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">';
           items.forEach(s => {
-            const checked = list.filter(p => getCheckinTime(p, s.columnName)).length;
-            const pct = list.length ? Math.round((checked / list.length) * 100) : 0;
+            const eligible = list.filter(p => isEligibleForSession(p, s.columnName));
+            const checked = eligible.filter(p => getCheckinTime(p, s.columnName)).length;
+            const pct = eligible.length ? Math.round((checked / eligible.length) * 100) : 0;
             html += '<button type="button" onclick="selectSession(\\'' + esc(s.id) + '\\')" class="text-left bg-white border border-slate-200 hover:border-[#0B3D78] rounded-xl p-4 transition-colors min-h-[84px] flex flex-col justify-between">' +
               '<div class="text-[15px] font-semibold text-slate-900">' + esc(s.label) + '</div>' +
-              '<div class="mt-3"><div class="flex justify-between text-xs text-slate-500 tabular-nums mb-1"><span>Đã điểm danh: <strong class="text-slate-800">' + checked + '</strong> / ' + list.length + '</span><span>' + pct + '%</span></div>' +
+              '<div class="mt-3"><div class="flex justify-between text-xs text-slate-500 tabular-nums mb-1"><span>Đã điểm danh: <strong class="text-slate-800">' + checked + '</strong> / ' + eligible.length + '</span><span>' + pct + '%</span></div>' +
               '<div class="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-[#0B3D78]" style="width:' + pct + '%"></div></div></div>' +
             '</button>';
           });
@@ -541,11 +592,12 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
         return;
       }
 
-      const checked = list.filter(p => getCheckinTime(p, activeSession.columnName)).length;
+      const activeEligible = list.filter(p => isEligibleForSession(p, activeSession.columnName));
+      const checked = activeEligible.filter(p => getCheckinTime(p, activeSession.columnName)).length;
       root.innerHTML =
         '<div class="max-w-7xl mx-auto px-4 sm:px-6 py-5">' +
           '<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-200">' +
-            '<div><div class="text-xs text-slate-500">Đang điểm danh · ' + esc(activeSession.group) + ' · <span id="staffCheckedCount" class="font-semibold text-slate-700 tabular-nums">' + checked + ' / ' + list.length + ' đã quét</span></div>' +
+            '<div><div class="text-xs text-slate-500">Đang điểm danh · ' + esc(activeSession.group) + ' · <span id="staffCheckedCount" class="font-semibold text-slate-700 tabular-nums">' + checked + ' / ' + activeEligible.length + ' đã quét</span></div>' +
             '<h1 class="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5">' + esc(activeSession.label) + '</h1></div>' +
             '<button type="button" onclick="clearSession()" class="px-4 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800">← Đổi mục điểm danh</button>' +
           '</div>' +
@@ -691,6 +743,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
     // --- ADMIN VIEW ---
     function exportAdminCsv(mode) {
       const list = Object.values(participants).filter(p => {
+        if (!isEligibleForSession(p, adminSessionCol)) return false;
         const ts = getCheckinTime(p, adminSessionCol);
         if (adminRegionFilter === "hcm" && !isHCM(p.region)) return false;
         if (adminRegionFilter === "tinh" && isHCM(p.region)) return false;
@@ -731,6 +784,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
         .sort((a, b) => a.label.localeCompare(b.label, "vi"));
 
       const filtered = list.filter(p => {
+        if (!isEligibleForSession(p, adminSessionCol)) return false;
         const ts = getCheckinTime(p, adminSessionCol);
         if (adminStatusFilter === "checked" && !ts) return false;
         if (adminStatusFilter === "unchecked" && ts) return false;
@@ -747,11 +801,14 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       let body = "";
       if (adminTab === "stats") {
         const cards = config.sessions.map(s => {
-          const c = list.filter(p => getCheckinTime(p, s.columnName)).length;
-          const pct = list.length ? Math.round((c / list.length) * 100) : 0;
+          const eligible = list.filter(p => isEligibleForSession(p, s.columnName));
+          const c = eligible.filter(p => getCheckinTime(p, s.columnName)).length;
+          const pct = eligible.length ? Math.round((c / eligible.length) * 100) : 0;
           const active = s.columnName === adminSessionCol;
+          const rule = getEligibilityRule(s.columnName);
           return '<button type="button" onclick="adminSessionCol=\\'' + esc(s.columnName) + '\\'; renderAdminView();" class="text-left p-3 rounded-xl border ' + (active ? "border-[#0B3D78] bg-sky-50" : "border-slate-200 bg-white") + '">' +
-            '<div class="flex justify-between text-sm font-semibold"><span>' + esc(s.label) + '</span><span class="font-mono tabular-nums">' + c + '/' + list.length + '</span></div>' +
+            '<div class="flex justify-between text-sm font-semibold"><span>' + esc(s.label) + '</span><span class="font-mono tabular-nums">' + c + '/' + eligible.length + '</span></div>' +
+            (rule ? '<div class="text-[11px] text-slate-500 mt-0.5 truncate">' + esc(rule) + '</div>' : '') +
             '<div class="mt-2 w-full h-1.5 bg-slate-100 rounded-full overflow-hidden"><div class="h-full ' + (active ? "bg-[#0B3D78]" : "bg-emerald-600") + '" style="width:' + pct + '%"></div></div>' +
           '</button>';
         }).join("");
@@ -766,11 +823,13 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
           '</tr>';
         }).join("");
 
+        const activeRule = getEligibilityRule(adminSessionCol);
         body =
           '<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 mb-6">' + cards + '</div>' +
           '<div class="bg-white border border-slate-200 rounded-2xl overflow-hidden">' +
             '<div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">' +
-              '<div class="font-bold text-slate-900">Chi tiết: ' + esc(adminSessionCol) + ' (' + filtered.length + ' thí sinh)</div>' +
+              '<div><div class="font-bold text-slate-900">Chi tiết: ' + esc(adminSessionCol) + ' (' + filtered.length + ' thí sinh)</div>' +
+              (activeRule ? '<div class="text-xs text-slate-500 mt-0.5">' + esc(activeRule) + '</div>' : '') + '</div>' +
               '<div class="flex flex-wrap gap-2">' +
                 '<button type="button" onclick="exportAdminCsv(\\'unchecked\\')" class="px-3 py-2 rounded-lg bg-red-600 text-white text-xs font-semibold">Xuất chưa điểm danh (.csv)</button>' +
                 '<button type="button" onclick="exportAdminCsv(\\'checked\\')" class="px-3 py-2 rounded-lg bg-emerald-700 text-white text-xs font-semibold">Xuất đã điểm danh (.csv)</button>' +

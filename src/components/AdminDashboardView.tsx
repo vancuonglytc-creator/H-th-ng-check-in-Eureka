@@ -29,7 +29,9 @@ import type {
 import {
   exportToCsv,
   getParticipantCheckinTime,
+  getSessionEligibilityDescription,
   isHcmRegion,
+  isParticipantEligibleForSession,
   normalizeFieldKey,
   normalizeText,
 } from '../utils/helpers';
@@ -139,19 +141,23 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   }, [participantList]);
 
   const sessionSummaries = useMemo(() => {
-    const total = participantList.length;
     return config.sessions.map((session) => {
+      let eligibleTotal = 0;
       let checked = 0;
       participantList.forEach((p) => {
+        if (!isParticipantEligibleForSession(p, session.columnName)) return;
+        eligibleTotal += 1;
         if (getParticipantCheckinTime(p, session.columnName) !== '') {
           checked += 1;
         }
       });
       return {
         ...session,
+        eligibleTotal,
         checked,
-        unchecked: Math.max(0, total - checked),
-        pct: total > 0 ? Math.round((checked / total) * 100) : 0,
+        unchecked: Math.max(0, eligibleTotal - checked),
+        pct: eligibleTotal > 0 ? Math.round((checked / eligibleTotal) * 100) : 0,
+        eligibilityRule: getSessionEligibilityDescription(session.columnName),
       };
     });
   }, [config.sessions, participantList]);
@@ -166,6 +172,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const filteredRows = useMemo(() => {
     const q = normalizeText(searchQuery);
     return participantList.filter((p) => {
+      if (!isParticipantEligibleForSession(p, selectedSessionCol)) return false;
+
       const ts = getParticipantCheckinTime(p, selectedSessionCol);
       if (statusFilter === 'checked' && !ts) return false;
       if (statusFilter === 'unchecked' && ts) return false;
@@ -188,6 +196,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
   const handleExport = (mode: 'all' | 'checked' | 'unchecked') => {
     const rowsToExport = participantList.filter((p) => {
+      if (!isParticipantEligibleForSession(p, selectedSessionCol)) return false;
+
       const ts = getParticipantCheckinTime(p, selectedSessionCol);
       const isHCM = isHcmRegion(p.region);
       if (regionFilter === 'hcm' && !isHCM) return false;
@@ -555,6 +565,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <div className="text-base font-bold text-[#0B3D78] mt-1.5 line-clamp-2 leading-snug">
                 {selectedSessionSummary?.label || selectedSessionCol}
               </div>
+              <div className="text-xs text-slate-500 mt-1 tabular-nums">
+                Diện thống kê: {(selectedSessionSummary?.eligibleTotal || 0).toLocaleString('vi-VN')} người
+              </div>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-4">
@@ -563,7 +576,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 {(selectedSessionSummary?.checked || 0).toLocaleString('vi-VN')}
               </div>
               <div className="text-xs text-slate-500 mt-1 tabular-nums">
-                Đạt {selectedSessionSummary?.pct || 0}% tổng danh sách
+                Đạt {selectedSessionSummary?.pct || 0}% trên {(selectedSessionSummary?.eligibleTotal || 0).toLocaleString('vi-VN')} người
               </div>
             </div>
 
@@ -614,7 +627,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         {s.label}
                       </span>
                       <span className="text-xs font-mono font-semibold text-slate-700 tabular-nums shrink-0">
-                        {s.checked}/{participantList.length}
+                        {s.checked}/{s.eligibleTotal}
                       </span>
                     </div>
                     <div className="mt-2 flex items-center gap-2.5">
@@ -646,6 +659,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
                     Hiển thị {filteredRows.length} kết quả phù hợp bộ lọc hiện tại
+                    {selectedSessionSummary?.eligibilityRule
+                      ? ` · ${selectedSessionSummary.eligibilityRule}`
+                      : ''}
                   </p>
                 </div>
 

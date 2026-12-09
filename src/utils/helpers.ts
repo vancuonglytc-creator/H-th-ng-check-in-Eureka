@@ -77,10 +77,86 @@ export function getParticipantFieldValue(
   if (columnName === 'Năm sinh') return (participant.birthYear || participant.extra?.['Năm sinh'] || '').trim();
   if (columnName === 'LV - ĐT') return (participant.lvDt || participant.extra?.['LV - ĐT'] || '').trim();
   if (columnName === 'TT') return (participant.tt || participant.extra?.['TT'] || '').trim();
-  if (participant.extra && participant.extra[columnName] !== undefined) {
-    return String(participant.extra[columnName] || '').trim();
+  if (participant.extra) {
+    if (participant.extra[columnName] !== undefined) {
+      return String(participant.extra[columnName] || '').trim();
+    }
+    const targetNorm = normalizeText(columnName).replace(/\s+/g, ' ');
+    for (const [k, v] of Object.entries(participant.extra)) {
+      if (normalizeText(k).replace(/\s+/g, ' ') === targetNorm) {
+        return String(v || '').trim();
+      }
+    }
   }
   return '';
+}
+
+const BTC_ARRANGED_SESSION_KEYS = new Set<string>([
+  'checkin nhan ks',
+  'diem danh an toi 10/12',
+  'diem danh len xe sang 11/12',
+  'diem danh len xe trua 11/12',
+  'diem danh len xe chieu 11/12',
+  'diem danh len xe chieu 11/12 (di choi)',
+  'diem danh len xe ve khach san toi 11/12',
+  'diem danh len xe sang 13/12',
+]);
+
+const GALA_DINNER_SESSION_KEYS = new Set<string>(['diem danh tiec toi 11/12']);
+
+const EXCHANGE_1212_SESSION_KEYS = new Set<string>([
+  'diem danh tham quan sang 12/12',
+  'diem danh ve trua 12/12',
+]);
+
+export function getSessionEligibilityDescription(columnName: string): string | null {
+  const normCol = normalizeText(columnName).replace(/\s+/g, ' ');
+  if (
+    BTC_ARRANGED_SESSION_KEYS.has(normCol) ||
+    normCol.startsWith('diem danh len xe chieu 11/12')
+  ) {
+    return 'Lọc theo cột "Sinh hoạt theo bố trí của BTC" = Có';
+  }
+  if (GALA_DINNER_SESSION_KEYS.has(normCol)) {
+    return 'Lọc theo cột "Dự tiệc chiêu đãi tối 11/12" = TRUE';
+  }
+  if (EXCHANGE_1212_SESSION_KEYS.has(normCol)) {
+    return 'Lọc theo cột "Giao lưu Eureka ngày 12/12" = Có';
+  }
+  return null;
+}
+
+export function isParticipantEligibleForSession(
+  participant: ParticipantRecord,
+  columnName: string
+): boolean {
+  const normCol = normalizeText(columnName).replace(/\s+/g, ' ');
+
+  if (
+    BTC_ARRANGED_SESSION_KEYS.has(normCol) ||
+    normCol.startsWith('diem danh len xe chieu 11/12')
+  ) {
+    const val = normalizeText(
+      getParticipantFieldValue(participant, 'Sinh hoạt theo bố trí của BTC')
+    );
+    return val === 'co';
+  }
+
+  if (GALA_DINNER_SESSION_KEYS.has(normCol)) {
+    const val = normalizeText(
+      getParticipantFieldValue(participant, 'Dự tiệc chiêu đãi tối 11/12')
+    );
+    return val === 'true';
+  }
+
+  if (EXCHANGE_1212_SESSION_KEYS.has(normCol)) {
+    const val = normalizeText(
+      getParticipantFieldValue(participant, 'Giao lưu Eureka ngày 12/12')
+    );
+    return val === 'co';
+  }
+
+  return true;
 }
 
 export function buildContestantTimeline(
