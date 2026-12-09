@@ -1,9 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, QrCode, RefreshCw, UserCheck } from 'lucide-react';
+import {
+  AdminPasswordGate,
+  InvalidRouteView,
+  RootGateView,
+} from './components/AccessGates';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { ContestantPortalView } from './components/ContestantPortalView';
 import { StaffScannerView } from './components/StaffScannerView';
 import { DEFAULT_SYSTEM_CONFIG, SAMPLE_PARTICIPANTS } from './data/defaults';
+import {
+  ADMIN_SESSION_KEY,
+  parseStrictHashLocation,
+  ROUTE_PATHS,
+  type ParsedStrictLocation,
+} from './data/routes';
 import {
   clearCheckInInSheet,
   fetchParticipantsFromSheet,
@@ -25,49 +36,19 @@ import {
   playFeedbackTone,
 } from './utils/helpers';
 
-interface ParsedLocation {
-  route: PortalRoute;
-  isKiosk: boolean;
-  initialCode: string;
-}
-
-function parseHashLocation(): ParsedLocation {
-  const hash = window.location.hash || '';
-  const searchParams = new URLSearchParams(window.location.search);
-
-  // Split hash into path and hash-query (e.g. "#/thi-sinh?kiosk=1&code=E28001")
-  const cleanedHash = hash.replace(/^#\/?/, '');
-  const [hashPath, hashQuery] = cleanedHash.split('?');
-  const hashParams = new URLSearchParams(hashQuery || '');
-
-  const modeParam = (
-    hashPath ||
-    hashParams.get('mode') ||
-    searchParams.get('mode') ||
-    'diem-danh'
-  ).toLowerCase();
-
-  let route: PortalRoute = 'diem-danh';
-  if (modeParam === 'thi-sinh' || modeParam === 'contestant') {
-    route = 'thi-sinh';
-  } else if (modeParam === 'quan-tri' || modeParam === 'admin') {
-    route = 'quan-tri';
+function readAdminSession(): boolean {
+  try {
+    return sessionStorage.getItem(ADMIN_SESSION_KEY) === '1';
+  } catch {
+    return false;
   }
-
-  const isKiosk =
-    hashParams.get('kiosk') === '1' ||
-    searchParams.get('kiosk') === '1';
-
-  const initialCode =
-    hashParams.get('code') || searchParams.get('code') || '';
-
-  return { route, isKiosk, initialCode };
 }
 
 export default function App() {
-  const [locationState, setLocationState] = useState<ParsedLocation>(() =>
-    parseHashLocation()
+  const [locationState, setLocationState] = useState<ParsedStrictLocation>(() =>
+    parseStrictHashLocation()
   );
+  const [isAdminAuthed, setIsAdminAuthed] = useState<boolean>(() => readAdminSession());
   const [config, setConfig] = useState<SystemConfig>(() =>
     loadLocalConfig(DEFAULT_SYSTEM_CONFIG)
   );
@@ -89,16 +70,45 @@ export default function App() {
 
   useEffect(() => {
     const onHashChange = () => {
-      setLocationState(parseHashLocation());
+      setLocationState(parseStrictHashLocation());
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   const navigateTo = (nextRoute: PortalRoute) => {
-    window.location.hash = `#/${nextRoute}`;
-    setLocationState((prev) => ({ ...prev, route: nextRoute, isKiosk: false }));
+    window.location.hash = `#/${ROUTE_PATHS[nextRoute]}`;
+    setLocationState({ kind: 'valid', route: nextRoute, initialCode: '' });
   };
+
+  const handleAdminAuthenticated = () => {
+    try {
+      sessionStorage.setItem(ADMIN_SESSION_KEY, '1');
+    } catch {
+      // Ignore storage error
+    }
+    setIsAdminAuthed(true);
+    if (locationState.kind !== 'valid' || locationState.route !== 'quan-tri') {
+      navigateTo('quan-tri');
+    }
+  };
+
+  const handleAdminLogout = () => {
+    try {
+      sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    } catch {
+      // Ignore storage error
+    }
+    setIsAdminAuthed(false);
+    window.location.hash = `#/${ROUTE_PATHS['quan-tri']}`;
+    setLocationState({ kind: 'valid', route: 'quan-tri', initialCode: '' });
+  };
+
+  const isActiveDataRoute =
+    locationState.kind === 'valid' &&
+    (locationState.route === 'diem-danh' ||
+      locationState.route === 'thi-sinh' ||
+      (locationState.route === 'quan-tri' && isAdminAuthed));
 
   const syncFromGoogleSheet = useCallback(
     async (options?: { silent?: boolean; forceLive?: boolean }) => {
@@ -114,13 +124,15 @@ export default function App() {
         setConnectionError('');
         setIsDemoMode(false);
 
-        // Apply remote admin config if returned by upgraded Code.gs
         if (result.remoteConfig && typeof result.remoteConfig === 'object') {
           setConfig((prev) => {
             const merged: SystemConfig = {
               ...prev,
               ...result.remoteConfig,
               apiUrl: prev.apiUrl,
+              staffExtraFields: result.remoteConfig?.staffExtraFields?.length
+                ? result.remoteConfig.staffExtraFields
+                : prev.staffExtraFields,
             };
             saveLocalConfig(merged);
             return merged;
@@ -128,7 +140,6 @@ export default function App() {
         }
       } else {
         setConnectionError(result.error || 'Không thể kết nối Google Sheet');
-        // On initial boot with empty state, offer seamless demo fallback so all features work immediately
         if (Object.keys(participantsRef.current).length === 0) {
           setParticipants(SAMPLE_PARTICIPANTS);
           setIsDbLoaded(true);
@@ -142,6 +153,7 @@ export default function App() {
   );
 
   useEffect(() => {
+    if (!isActiveDataRoute) return;
     void syncFromGoogleSheet({ silent: false });
     const interval = window.setInterval(() => {
       if (!isDemoRef.current) {
@@ -149,7 +161,7 @@ export default function App() {
       }
     }, 30000);
     return () => window.clearInterval(interval);
-  }, [syncFromGoogleSheet]);
+  }, [isActiveDataRoute, syncFromGoogleSheet]);
 
   const handleToggleDemoMode = (useDemo: boolean) => {
     if (useDemo) {
@@ -218,7 +230,6 @@ export default function App() {
 
     const existingPerson = currentMap[code];
 
-    // Fast path with loaded RAM database
     if (isDbLoaded) {
       if (!existingPerson) {
         playFeedbackTone('ERROR');
@@ -246,7 +257,6 @@ export default function App() {
         };
       }
 
-      // Optimistically mark checked-in immediately
       updateParticipantCheckinLocal(code, session.columnName, nowStr);
       playFeedbackTone('SUCCESS');
 
@@ -269,7 +279,6 @@ export default function App() {
         };
       }
 
-      // Sync to Google Sheet in background / await authoritative response
       const remoteRes = await submitCheckInToSheet(
         configRef.current.apiUrl,
         code,
@@ -325,7 +334,6 @@ export default function App() {
       };
     }
 
-    // Online-only fallback if RAM list hasn't finished loading yet
     const remoteRes = await submitCheckInToSheet(
       configRef.current.apiUrl,
       code,
@@ -391,7 +399,8 @@ export default function App() {
     }
   };
 
-  const { route, isKiosk, initialCode } = locationState;
+  const showAdminSwitcher = isAdminAuthed && locationState.kind === 'valid';
+  const activeRoute = locationState.kind === 'valid' ? locationState.route : null;
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
@@ -399,23 +408,14 @@ export default function App() {
       <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-sm border-b border-slate-200">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
-          <a
-            href="#/diem-danh"
-            onClick={(e) => {
-              if (!isKiosk) {
-                e.preventDefault();
-                navigateTo('diem-danh');
-              }
-            }}
-            className="text-base sm:text-lg font-bold tracking-tight text-[#0B3D78] whitespace-nowrap shrink-0"
-          >
+          <span className="text-base sm:text-lg font-bold tracking-tight text-[#0B3D78] whitespace-nowrap shrink-0 select-none">
             Euréka 28 · 2026
-          </a>
+          </span>
 
-          {/* Zone 2: Clean Single-Line Navigation Links (hidden in dedicated kiosk links) */}
-          {!isKiosk && (
+          {/* Zone 2: Navigation ONLY visible when authenticated as Admin */}
+          {showAdminSwitcher && (
             <nav
-              aria-label="Chuyển đổi phân hệ"
+              aria-label="Chuyển đổi phân hệ quản trị"
               className="hidden sm:flex items-center gap-6 h-full text-sm font-medium"
             >
               {(
@@ -425,7 +425,7 @@ export default function App() {
                   { id: 'quan-tri', label: 'Quản trị' },
                 ] as const
               ).map((navItem) => {
-                const isActive = route === navItem.id;
+                const isActive = activeRoute === navItem.id;
                 return (
                   <button
                     key={navItem.id}
@@ -444,24 +444,32 @@ export default function App() {
             </nav>
           )}
 
-          {/* Zone 3: Single Primary Action */}
+          {/* Zone 3: Single Primary Action (only on active authorized routes) */}
           <div className="flex items-center shrink-0">
-            <button
-              type="button"
-              onClick={() => void syncFromGoogleSheet({ silent: false, forceLive: true })}
-              disabled={isSyncing}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#0B3D78] hover:bg-[#082D5A] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              {isSyncing ? 'Đang đồng bộ' : 'Đồng bộ'}
-            </button>
+            {isActiveDataRoute && (
+              <button
+                type="button"
+                onClick={() => void syncFromGoogleSheet({ silent: false, forceLive: true })}
+                disabled={isSyncing}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#0B3D78] hover:bg-[#082D5A] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                {isSyncing ? 'Đang đồng bộ' : 'Đồng bộ'}
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       {/* Main Content Viewport */}
-      <main className={`flex-1 ${!isKiosk ? 'pb-16 sm:pb-6' : 'pb-6'}`}>
-        {route === 'diem-danh' && (
+      <main className={`flex-1 ${showAdminSwitcher ? 'pb-16 sm:pb-6' : 'pb-6'}`}>
+        {locationState.kind === 'root' && (
+          <RootGateView onAdminAuthenticated={handleAdminAuthenticated} />
+        )}
+
+        {locationState.kind === 'invalid' && <InvalidRouteView />}
+
+        {locationState.kind === 'valid' && locationState.route === 'diem-danh' && (
           <StaffScannerView
             config={config}
             participants={participants}
@@ -471,37 +479,42 @@ export default function App() {
           />
         )}
 
-        {route === 'thi-sinh' && (
+        {locationState.kind === 'valid' && locationState.route === 'thi-sinh' && (
           <ContestantPortalView
             config={config}
             participants={participants}
             isSyncing={isSyncing}
             isDemoMode={isDemoMode}
-            initialCode={initialCode}
+            initialCode={locationState.initialCode}
             onRefreshData={() => syncFromGoogleSheet({ silent: false, forceLive: !isDemoMode })}
           />
         )}
 
-        {route === 'quan-tri' && (
-          <AdminDashboardView
-            config={config}
-            participants={participants}
-            isSyncing={isSyncing}
-            isDemoMode={isDemoMode}
-            isLegacyScript={isLegacyScript}
-            connectionError={connectionError}
-            onUpdateConfig={handleUpdateConfig}
-            onToggleDemoMode={handleToggleDemoMode}
-            onRefreshData={() => syncFromGoogleSheet({ silent: false, forceLive: true })}
-            onManualToggleCheckIn={handleManualToggleCheckIn}
-          />
-        )}
+        {locationState.kind === 'valid' &&
+          locationState.route === 'quan-tri' &&
+          (!isAdminAuthed ? (
+            <AdminPasswordGate onSuccess={handleAdminAuthenticated} />
+          ) : (
+            <AdminDashboardView
+              config={config}
+              participants={participants}
+              isSyncing={isSyncing}
+              isDemoMode={isDemoMode}
+              isLegacyScript={isLegacyScript}
+              connectionError={connectionError}
+              onUpdateConfig={handleUpdateConfig}
+              onToggleDemoMode={handleToggleDemoMode}
+              onRefreshData={() => syncFromGoogleSheet({ silent: false, forceLive: true })}
+              onManualToggleCheckIn={handleManualToggleCheckIn}
+              onAdminLogout={handleAdminLogout}
+            />
+          ))}
       </main>
 
-      {/* Mobile Bottom Tab Bar (Thumb-Zone Navigation, hidden in kiosk mode) */}
-      {!isKiosk && (
+      {/* Mobile Bottom Nav ONLY visible when authenticated as Admin */}
+      {showAdminSwitcher && (
         <nav
-          aria-label="Điều hướng di động"
+          aria-label="Điều hướng di động quản trị"
           className="sm:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-3"
         >
           {(
@@ -511,7 +524,7 @@ export default function App() {
               { id: 'quan-tri', label: 'Quản trị', Icon: BarChart3 },
             ] as const
           ).map(({ id, label, Icon }) => {
-            const isActive = route === id;
+            const isActive = activeRoute === id;
             return (
               <button
                 key={id}

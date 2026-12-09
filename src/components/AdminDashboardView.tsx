@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   Link2,
+  LogOut,
   Plus,
   RotateCcw,
   Save,
@@ -18,6 +19,7 @@ import {
 import { APPS_SCRIPT_CODE } from '../data/appsScriptTemplate';
 import { ALL_SHEET_COLUMNS, DEFAULT_SYSTEM_CONFIG } from '../data/defaults';
 import { buildStandaloneGithubHtml } from '../data/githubStandaloneHtml';
+import { ROUTE_PATHS } from '../data/routes';
 import type {
   CheckInSessionConfig,
   ContestantDisplayFieldConfig,
@@ -47,6 +49,7 @@ interface AdminDashboardViewProps {
     columnName: string,
     shouldCheckIn: boolean
   ) => Promise<void>;
+  onAdminLogout?: () => void;
 }
 
 type AdminTab = 'stats' | 'config' | 'deploy';
@@ -62,6 +65,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onToggleDemoMode,
   onRefreshData,
   onManualToggleCheckIn,
+  onAdminLogout,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('stats');
 
@@ -407,9 +411,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     typeof window !== 'undefined'
       ? `${window.location.origin}${window.location.pathname}`
       : '';
-  const staffLink = `${baseUrl}#/diem-danh?kiosk=1`;
-  const contestantLink = `${baseUrl}#/thi-sinh?kiosk=1`;
-  const adminLink = `${baseUrl}#/quan-tri`;
+  const staffLink = `${baseUrl}#/${ROUTE_PATHS['diem-danh']}`;
+  const contestantLink = `${baseUrl}#/${ROUTE_PATHS['thi-sinh']}`;
+  const adminLink = `${baseUrl}#/${ROUTE_PATHS['quan-tri']}`;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
@@ -424,49 +428,62 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </h1>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl self-start md:self-auto overflow-x-auto max-w-full">
-          <button
-            type="button"
-            onClick={() => setActiveTab('stats')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === 'stats'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <BarChart3 className="w-4 h-4" />
-            Thống kê & Xuất DS
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setDraftConfig(config);
-              setActiveTab('config');
-            }}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === 'config'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Settings2 className="w-4 h-4" />
-            Cấu hình hiển thị
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setApiUrlDraft(config.apiUrl);
-              setActiveTab('deploy');
-            }}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === 'deploy'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Code2 className="w-4 h-4" />
-            Kết nối & Apps Script
-          </button>
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto max-w-full">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto max-w-full">
+            <button
+              type="button"
+              onClick={() => setActiveTab('stats')}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'stats'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4" />
+              Thống kê & Xuất DS
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDraftConfig(config);
+                setActiveTab('config');
+              }}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'config'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Settings2 className="w-4 h-4" />
+              Cấu hình hiển thị
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setApiUrlDraft(config.apiUrl);
+                setActiveTab('deploy');
+              }}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'deploy'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Code2 className="w-4 h-4" />
+              Kết nối & Apps Script
+            </button>
+          </div>
+          {onAdminLogout && (
+            <button
+              type="button"
+              onClick={onAdminLogout}
+              title="Đăng xuất phiên quản trị"
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 hover:text-red-700 text-slate-600 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Đăng xuất
+            </button>
+          )}
         </div>
       </div>
 
@@ -1372,8 +1389,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </h2>
               </div>
               <p className="text-xs text-slate-500 mb-4">
-                Gửi đường link riêng cho từng đối tượng. Tham số <code>?kiosk=1</code> sẽ ẩn thanh
-                chuyển tab quản trị để thí sinh chỉ thấy giao diện tra cứu của mình.
+                Mỗi phân hệ có 1 đường dẫn riêng biệt, phân biệt chữ hoa/thường — chỉ cần sai 1 ký
+                tự sẽ bị chặn. Trang Quản trị yêu cầu nhập mật khẩu BTC để truy cập.
               </p>
 
               <div className="space-y-3">
@@ -1390,7 +1407,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   },
                   {
                     key: 'admin',
-                    title: 'Link Quản trị & Thống kê BTC',
+                    title: 'Link Quản trị & Thống kê BTC (yêu cầu mật khẩu)',
                     url: adminLink,
                   },
                 ].map((linkItem) => (

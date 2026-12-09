@@ -1,5 +1,6 @@
 import type { SystemConfig } from '../types/eureka';
 import { APPS_SCRIPT_CODE } from './appsScriptTemplate';
+import { ADMIN_PASSWORD_SHA256, ROUTE_PATHS } from './routes';
 
 /**
  * Generates a 100% self-contained single-file `index.html` ready to be uploaded
@@ -32,15 +33,15 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
   <!-- TOP HEADER -->
   <header id="topHeader" class="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur border-b border-slate-200">
     <div class="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-6">
-      <a href="#/diem-danh" class="text-base sm:text-lg font-bold tracking-tight text-[#0B3D78] whitespace-nowrap shrink-0">
+      <span class="text-base sm:text-lg font-bold tracking-tight text-[#0B3D78] whitespace-nowrap shrink-0 select-none">
         Euréka 28 · 2026
-      </a>
-      <nav id="desktopNav" class="hidden sm:flex items-center gap-6 h-full text-sm font-medium">
-        <a href="#/diem-danh" data-nav="diem-danh" class="nav-link h-full inline-flex items-center border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Điểm danh</a>
-        <a href="#/thi-sinh" data-nav="thi-sinh" class="nav-link h-full inline-flex items-center border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Thí sinh</a>
-        <a href="#/quan-tri" data-nav="quan-tri" class="nav-link h-full inline-flex items-center border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Quản trị</a>
+      </span>
+      <nav id="desktopNav" class="hidden sm:flex items-center gap-6 h-full text-sm font-medium" style="display:none">
+        <a href="#/${ROUTE_PATHS['diem-danh']}" data-nav="diem-danh" class="nav-link h-full inline-flex items-center border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Điểm danh</a>
+        <a href="#/${ROUTE_PATHS['thi-sinh']}" data-nav="thi-sinh" class="nav-link h-full inline-flex items-center border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Thí sinh</a>
+        <a href="#/${ROUTE_PATHS['quan-tri']}" data-nav="quan-tri" class="nav-link h-full inline-flex items-center border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Quản trị</a>
       </nav>
-      <button type="button" id="btnSyncTop" onclick="syncDatabase(false)" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0B3D78] hover:bg-[#082D5A] text-white text-xs font-semibold whitespace-nowrap shrink-0">
+      <button type="button" id="btnSyncTop" onclick="syncDatabase(false)" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0B3D78] hover:bg-[#082D5A] text-white text-xs font-semibold whitespace-nowrap shrink-0" style="display:none">
         Đồng bộ
       </button>
     </div>
@@ -50,16 +51,21 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
   <main id="appRoot" class="flex-1 pb-20 sm:pb-8"></main>
 
   <!-- MOBILE BOTTOM NAV -->
-  <nav id="mobileNav" class="sm:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-3 text-xs font-semibold">
-    <a href="#/diem-danh" data-nav="diem-danh" class="nav-link-m flex items-center justify-center text-slate-500">Điểm danh</a>
-    <a href="#/thi-sinh" data-nav="thi-sinh" class="nav-link-m flex items-center justify-center text-slate-500">Thí sinh</a>
-    <a href="#/quan-tri" data-nav="quan-tri" class="nav-link-m flex items-center justify-center text-slate-500">Quản trị</a>
+  <nav id="mobileNav" class="sm:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-3 text-xs font-semibold" style="display:none">
+    <a href="#/${ROUTE_PATHS['diem-danh']}" data-nav="diem-danh" class="nav-link-m flex items-center justify-center text-slate-500">Điểm danh</a>
+    <a href="#/${ROUTE_PATHS['thi-sinh']}" data-nav="thi-sinh" class="nav-link-m flex items-center justify-center text-slate-500">Thí sinh</a>
+    <a href="#/${ROUTE_PATHS['quan-tri']}" data-nav="quan-tri" class="nav-link-m flex items-center justify-center text-slate-500">Quản trị</a>
   </nav>
 
   <script>
     const BAKED_CONFIG = ${safeConfigJson};
     const APPS_SCRIPT_TEMPLATE = ${safeAppsScriptJson};
     const CONFIG_KEY = "eureka28_gh_config_v1";
+    const ADMIN_SESSION_KEY = "eureka28_admin_authed_v1";
+    const ADMIN_PASS_HASH = "${ADMIN_PASSWORD_SHA256}";
+    const ROUTE_STAFF = "${ROUTE_PATHS['diem-danh']}";
+    const ROUTE_CONTESTANT = "${ROUTE_PATHS['thi-sinh']}";
+    const ROUTE_ADMIN = "${ROUTE_PATHS['quan-tri']}";
 
     let config = loadConfig();
     let participants = {};
@@ -69,8 +75,9 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
     let connectionError = "";
 
     // View states
-    let currentRoute = "diem-danh";
-    let isKiosk = false;
+    let routeKind = "root"; // "root" | "invalid" | "valid"
+    let currentRoute = "";
+    let isAdminAuthed = (function() { try { return sessionStorage.getItem(ADMIN_SESSION_KEY) === "1"; } catch (e) { return false; } })();
     let activeSession = null;
     let latestScan = null;
     let scanHistory = [];
@@ -816,10 +823,10 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
         body =
           '<div class="space-y-6">' +
             '<div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">' +
-              '<h2 class="font-bold text-slate-900">Đường link chia sẻ trực tiếp</h2>' +
-              '<div class="text-xs font-mono bg-slate-50 p-3 rounded-lg border border-slate-200">Thí sinh: ' + esc(base + "#/thi-sinh?kiosk=1") + '</div>' +
-              '<div class="text-xs font-mono bg-slate-50 p-3 rounded-lg border border-slate-200">Cán bộ điểm danh: ' + esc(base + "#/diem-danh?kiosk=1") + '</div>' +
-              '<div class="text-xs font-mono bg-slate-50 p-3 rounded-lg border border-slate-200">Quản trị BTC: ' + esc(base + "#/quan-tri") + '</div>' +
+              '<h2 class="font-bold text-slate-900">Đường link phân quyền chính xác (sai 1 ký tự sẽ bị chặn)</h2>' +
+              '<div class="text-xs font-mono bg-slate-50 p-3 rounded-lg border border-slate-200">Thí sinh: ' + esc(base + "#/" + ROUTE_CONTESTANT) + '</div>' +
+              '<div class="text-xs font-mono bg-slate-50 p-3 rounded-lg border border-slate-200">Cán bộ điểm danh: ' + esc(base + "#/" + ROUTE_STAFF) + '</div>' +
+              '<div class="text-xs font-mono bg-slate-50 p-3 rounded-lg border border-slate-200">Quản trị BTC (có mật khẩu): ' + esc(base + "#/" + ROUTE_ADMIN) + '</div>' +
             '</div>' +
             '<div class="bg-white border border-slate-200 rounded-2xl p-5">' +
               '<div class="flex justify-between items-center mb-3"><h2 class="font-bold text-slate-900">Mã Google Apps Script (Code.gs)</h2><button type="button" onclick="navigator.clipboard.writeText(APPS_SCRIPT_TEMPLATE); this.textContent=\\'Đã copy!\\';" class="px-3.5 py-2 rounded-lg bg-[#0B3D78] text-white text-xs font-semibold">Copy Code.gs</button></div>' +
@@ -832,7 +839,10 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
         '<div class="max-w-7xl mx-auto px-4 sm:px-6 py-6">' +
           '<div class="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 mb-6 border-b border-slate-200">' +
             '<div><p class="text-xs text-slate-500">Ban Tổ chức · VCK Euréka 28 (2026)</p><h1 class="text-2xl font-bold text-slate-900 mt-1">Quản trị & Thống kê điểm danh</h1></div>' +
-            '<div class="flex gap-1 p-1 bg-slate-100 rounded-xl">' + tabBtn("stats", "Thống kê & Xuất DS") + tabBtn("config", "Cấu hình") + tabBtn("deploy", "Link & Code.gs") + '</div>' +
+            '<div class="flex flex-wrap items-center gap-2">' +
+              '<div class="flex gap-1 p-1 bg-slate-100 rounded-xl">' + tabBtn("stats", "Thống kê & Xuất DS") + tabBtn("config", "Cấu hình") + tabBtn("deploy", "Link & Code.gs") + '</div>' +
+              '<button type="button" onclick="logoutAdmin()" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-red-50 hover:text-red-700 text-xs font-semibold text-slate-600">Đăng xuất</button>' +
+            '</div>' +
           '</div>' +
           (connectionError ? '<div class="mb-5 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-900">' + esc(connectionError) + '</div>' : '') +
           body +
@@ -851,24 +861,142 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       } catch (e) {}
     };
 
+    async function sha256Hex(str) {
+      const data = new TextEncoder().encode(str);
+      const buf = await crypto.subtle.digest("SHA-256", data);
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    window.handleAdminLogin = async function(e) {
+      e.preventDefault();
+      const input = document.getElementById("adminPassInput");
+      const errEl = document.getElementById("adminPassErr");
+      const val = input ? input.value : "";
+      if (!val) {
+        if (errEl) { errEl.textContent = "Vui lòng nhập mật khẩu quản trị."; errEl.classList.remove("hidden"); }
+        return;
+      }
+      const digest = await sha256Hex(val);
+      if (digest === ADMIN_PASS_HASH) {
+        try { sessionStorage.setItem(ADMIN_SESSION_KEY, "1"); } catch (err) {}
+        isAdminAuthed = true;
+        window.location.hash = "#/" + ROUTE_ADMIN;
+        parseLocation();
+        renderCurrentView(true);
+        if (!isDbLoaded) syncDatabase(false);
+      } else {
+        if (errEl) { errEl.textContent = "Mật khẩu không chính xác. Vui lòng thử lại."; errEl.classList.remove("hidden"); }
+      }
+    };
+
+    window.logoutAdmin = function() {
+      try { sessionStorage.removeItem(ADMIN_SESSION_KEY); } catch (e) {}
+      isAdminAuthed = false;
+      window.location.hash = "#/" + ROUTE_ADMIN;
+      parseLocation();
+      renderCurrentView(false);
+    };
+
+    function renderAdminLoginView() {
+      stopCamera();
+      const root = document.getElementById("appRoot");
+      root.innerHTML =
+        '<div class="min-h-[calc(100vh-56px)] flex items-center justify-center px-4 py-10">' +
+          '<div class="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 sm:p-8">' +
+            '<h1 class="text-xl font-bold text-slate-900">Đăng nhập Quản trị BTC</h1>' +
+            '<p class="text-sm text-slate-600 mt-1.5">Vui lòng nhập mật khẩu quản trị để truy cập bảng điều khiển thống kê và cấu hình VCK Euréka 28.</p>' +
+            '<form onsubmit="handleAdminLogin(event)" class="mt-6 space-y-4">' +
+              '<div><label class="block text-xs font-semibold text-slate-700 mb-1.5">Mật khẩu quản trị</label>' +
+              '<input id="adminPassInput" type="password" autofocus placeholder="Nhập mật khẩu..." class="w-full px-3.5 py-2.5 min-h-[44px] text-sm border border-slate-300 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:border-[#0B3D78]" /></div>' +
+              '<div id="adminPassErr" class="hidden rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-800"></div>' +
+              '<button type="submit" class="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0B3D78] hover:bg-[#082D5A] text-white text-sm font-semibold">Xác nhận đăng nhập</button>' +
+            '</form>' +
+          '</div>' +
+        '</div>';
+    }
+
+    function renderRootGateView() {
+      stopCamera();
+      const root = document.getElementById("appRoot");
+      root.innerHTML =
+        '<div class="min-h-[calc(100vh-56px)] flex items-center justify-center px-4 py-10">' +
+          '<div class="w-full max-w-lg bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center">' +
+            '<p class="text-xs font-medium text-slate-500">Vòng Chung kết Giải thưởng SVNCKH Euréka lần thứ 28 — 2026</p>' +
+            '<h1 class="text-2xl font-bold text-slate-900 mt-1.5">Hệ thống Quản lý & Điểm danh thí sinh</h1>' +
+            '<p class="text-sm text-slate-600 mt-2.5 leading-relaxed">Vui lòng mở đúng đường dẫn riêng biệt do Ban Tổ chức cung cấp cho Cán bộ điểm danh hoặc Thí sinh dự thi.</p>' +
+            '<div class="mt-6 pt-5 border-t border-slate-100">' +
+              '<button type="button" onclick="renderAdminLoginView()" class="px-5 py-2.5 min-h-[44px] rounded-xl bg-[#0B3D78] hover:bg-[#082D5A] text-white text-sm font-semibold">Đăng nhập Quản trị BTC</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
+
+    function renderInvalidRouteView() {
+      stopCamera();
+      const root = document.getElementById("appRoot");
+      root.innerHTML =
+        '<div class="min-h-[calc(100vh-56px)] flex items-center justify-center px-4 py-10">' +
+          '<div class="w-full max-w-md bg-white border border-red-200 rounded-2xl p-6 sm:p-8 text-center">' +
+            '<h1 class="text-xl font-bold text-red-700">Đường dẫn không hợp lệ</h1>' +
+            '<p class="text-sm text-slate-600 mt-2 leading-relaxed">Địa chỉ bạn vừa truy cập không tồn tại hoặc đã nhập sai ký tự. Vui lòng kiểm tra lại đúng đường link do Ban Tổ chức cung cấp.</p>' +
+          '</div>' +
+        '</div>';
+    }
+
     function parseLocation() {
-      const hash = (window.location.hash || "#/diem-danh").replace(/^#\\/?/, "");
-      const [path, query] = hash.split("?");
-      const hp = new URLSearchParams(query || "");
-      const sp = new URLSearchParams(window.location.search);
-      isKiosk = hp.get("kiosk") === "1" || sp.get("kiosk") === "1";
-      const code = hp.get("code") || sp.get("code") || "";
-      if (code) contestantCode = code.trim().toUpperCase();
-      if (path === "thi-sinh") currentRoute = "thi-sinh";
-      else if (path === "quan-tri") currentRoute = "quan-tri";
-      else currentRoute = "diem-danh";
+      const hash = window.location.hash || "";
+      if (hash === "" || hash === "#" || hash === "#/") {
+        routeKind = "root";
+        currentRoute = "";
+        return;
+      }
+      if (!hash.startsWith("#/")) {
+        routeKind = "invalid";
+        currentRoute = "";
+        return;
+      }
+      const rest = hash.slice(2);
+      const qIdx = rest.indexOf("?");
+      const exactPath = qIdx === -1 ? rest : rest.slice(0, qIdx);
+      const queryStr = qIdx === -1 ? "" : rest.slice(qIdx + 1);
+      const hp = new URLSearchParams(queryStr);
+
+      if (exactPath === ROUTE_STAFF && queryStr === "") {
+        routeKind = "valid";
+        currentRoute = "diem-danh";
+        return;
+      }
+      if (exactPath === ROUTE_CONTESTANT) {
+        for (const k of hp.keys()) {
+          if (k !== "code") { routeKind = "invalid"; currentRoute = ""; return; }
+        }
+        const code = hp.get("code") || "";
+        if (code) contestantCode = code.trim().toUpperCase();
+        routeKind = "valid";
+        currentRoute = "thi-sinh";
+        return;
+      }
+      if (exactPath === ROUTE_ADMIN && queryStr === "") {
+        routeKind = "valid";
+        currentRoute = "quan-tri";
+        return;
+      }
+      routeKind = "invalid";
+      currentRoute = "";
+    }
+
+    function isAuthorizedDataRoute() {
+      return routeKind === "valid" && (currentRoute === "diem-danh" || currentRoute === "thi-sinh" || (currentRoute === "quan-tri" && isAdminAuthed));
     }
 
     function updateNavUi() {
       const dNav = document.getElementById("desktopNav");
       const mNav = document.getElementById("mobileNav");
-      if (dNav) dNav.style.display = isKiosk ? "none" : "";
-      if (mNav) mNav.style.display = isKiosk ? "none" : "";
+      const syncBtn = document.getElementById("btnSyncTop");
+      const showSwitcher = isAdminAuthed && routeKind === "valid";
+      if (dNav) dNav.style.display = showSwitcher ? "" : "none";
+      if (mNav) mNav.style.display = showSwitcher ? "" : "none";
+      if (syncBtn) syncBtn.style.display = isAuthorizedDataRoute() ? "" : "none";
       document.querySelectorAll(".nav-link").forEach(a => {
         const active = a.getAttribute("data-nav") === currentRoute;
         a.className = "nav-link h-full inline-flex items-center border-b-2 whitespace-nowrap " +
@@ -882,21 +1010,27 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
 
     function renderCurrentView(restartCam) {
       updateNavUi();
+      if (routeKind === "root") { renderRootGateView(); return; }
+      if (routeKind === "invalid") { renderInvalidRouteView(); return; }
       if (currentRoute === "diem-danh") renderStaffView(restartCam);
       else if (currentRoute === "thi-sinh") renderContestantView(restartCam);
-      else renderAdminView();
+      else if (currentRoute === "quan-tri") {
+        if (!isAdminAuthed) renderAdminLoginView();
+        else renderAdminView();
+      }
     }
 
     window.addEventListener("hashchange", () => {
       parseLocation();
       renderCurrentView(true);
+      if (isAuthorizedDataRoute() && !isDbLoaded) syncDatabase(false);
     });
 
     window.onload = function() {
       parseLocation();
       renderCurrentView(true);
-      syncDatabase(false);
-      setInterval(() => syncDatabase(true), 30000);
+      if (isAuthorizedDataRoute()) syncDatabase(false);
+      setInterval(() => { if (isAuthorizedDataRoute()) syncDatabase(true); }, 30000);
     };
   <\/script>
 </body>
