@@ -289,13 +289,38 @@ export function buildContestantTimeline(
   return steps;
 }
 
-export function playFeedbackTone(type: 'SUCCESS' | 'WARN' | 'ERROR') {
+let sharedAudioCtx: AudioContext | null = null;
+
+function getUnlockedAudioContext(): AudioContext | null {
   try {
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      void sharedAudioCtx.resume();
+    }
+    return sharedAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  const unlockOnce = () => {
+    getUnlockedAudioContext();
+  };
+  window.addEventListener('touchstart', unlockOnce, { passive: true, once: true });
+  window.addEventListener('click', unlockOnce, { passive: true, once: true });
+}
+
+export function playFeedbackTone(type: 'SUCCESS' | 'WARN' | 'ERROR') {
+  try {
+    const ctx = getUnlockedAudioContext();
+    if (!ctx) return;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain);
@@ -319,7 +344,7 @@ export function playFeedbackTone(type: 'SUCCESS' | 'WARN' | 'ERROR') {
     // Ignore audio context blocks
   }
 
-  if (typeof navigator !== 'undefined' && navigator.vibrate) {
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     try {
       if (type === 'SUCCESS') navigator.vibrate(90);
       else navigator.vibrate([180, 90, 180]);

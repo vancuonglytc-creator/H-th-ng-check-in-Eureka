@@ -333,11 +333,23 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       };
     }
 
-    function playTone(type) {
+    let sharedAudioCtx = null;
+    function getAudioCtx() {
       try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
-        const ctx = new AudioCtx();
+        if (!AudioCtx) return null;
+        if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+        if (sharedAudioCtx.state === "suspended") sharedAudioCtx.resume();
+        return sharedAudioCtx;
+      } catch (e) { return null; }
+    }
+    window.addEventListener("touchstart", () => getAudioCtx(), { passive: true, once: true });
+    window.addEventListener("click", () => getAudioCtx(), { passive: true, once: true });
+
+    function playTone(type) {
+      try {
+        const ctx = getAudioCtx();
+        if (!ctx) return;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.connect(gain);
@@ -349,14 +361,14 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
           gain.gain.setValueAtTime(0.22, ctx.currentTime);
           osc.start();
           osc.stop(ctx.currentTime + 0.18);
-          if (navigator.vibrate) navigator.vibrate(90);
+          if (typeof navigator.vibrate === "function") navigator.vibrate(90);
         } else {
           osc.type = "sawtooth";
           osc.frequency.setValueAtTime(240, ctx.currentTime);
           gain.gain.setValueAtTime(0.26, ctx.currentTime);
           osc.start();
           osc.stop(ctx.currentTime + 0.36);
-          if (navigator.vibrate) navigator.vibrate([180, 90, 180]);
+          if (typeof navigator.vibrate === "function") navigator.vibrate([180, 90, 180]);
         }
       } catch (e) {}
     }
@@ -441,7 +453,19 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       }
     }
 
-    // --- CAMERA ENGINE (AUTO 1X DEFAULT, NO PROMPT) ---
+    // --- CROSS-PLATFORM CAMERA ENGINE (iOS SAFARI/CHROME, ANDROID, USB WEBCAMS) ---
+    let activeReaderId = "";
+    let activeOnDetected = null;
+
+    function isIOS() {
+      const ua = navigator.userAgent || "";
+      return /iPad|iPhone|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    }
+
+    function supportsBarcodeDetector() {
+      return ("BarcodeDetector" in window) && !isIOS();
+    }
+
     function pickDefault1xCamera(devices) {
       if (!devices || !devices.length) return null;
       const back = devices.filter(d => /back|rear|environment|sau/i.test(d.label || ""));
@@ -453,48 +477,152 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       return (ext || devices[0]).id;
     }
 
-    async function enforceZoom1x(readerId) {
+    async function configureLiveVideo(readerId) {
       try {
         const vid = document.querySelector("#" + readerId + " video");
-        if (!vid || !vid.srcObject) return;
+        if (!vid) return;
+        vid.setAttribute("playsinline", "true");
+        vid.setAttribute("webkit-playsinline", "true");
+        vid.setAttribute("muted", "true");
+        vid.setAttribute("autoplay", "true");
+        vid.muted = true;
+        try { await vid.play(); } catch (e) {}
+        if (!vid.srcObject) return;
         const track = vid.srcObject.getVideoTracks()[0];
         if (!track || !track.getCapabilities) return;
         const caps = track.getCapabilities();
-        if (caps.zoom) {
+        const adv = [];
+        if (caps.focusMode && caps.focusMode.indexOf("continuous") !== -1) adv.push({ focusMode: "continuous" });
+        if (!isIOS() && caps.zoom) {
           const z = Math.min(Math.max(1.0, caps.zoom.min), caps.zoom.max);
-          await track.applyConstraints({ advanced: [{ zoom: z }] });
+          adv.push({ zoom: z });
         }
+        if (adv.length) await track.applyConstraints({ advanced: adv });
       } catch (e) {}
     }
 
     async function stopCamera() {
       if (!qrInstance) return;
-      try { if (qrInstance.isScanning) await qrInstance.stop(); } catch (e) {}
-      try { qrInstance.clear(); } catch (e) {}
+      const inst = qrInstance;
       qrInstance = null;
+      try { if (inst.isScanning) await inst.stop(); } catch (e) {}
+      try { inst.clear(); } catch (e) {}
+    }
+
+    function setCamStatusMsg(readerId, msg, isErr) {
+      const box = document.getElementById(readerId + "_status");
+      if (!box) return;
+      if (!msg) {
+        box.style.display = "none";
+        box.innerHTML = "";
+        return;
+      }
+      box.style.display = "block";
+      box.className = isErr
+        ? "mt-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-950 leading-relaxed"
+        : "mt-2 rounded-lg bg-slate-100 px-3 py-1.5 text-xs text-slate-700";
+      box.textContent = msg;
+    }
+
+    function populateCameraSelect(readerId) {
+      const sel = document.getElementById(readerId + "_select");
+      const wrap = document.getElementById(readerId + "_select_wrap");
+      if (!sel || !wrap) return;
+      if (!availableCameras || availableCameras.length <= 1) {
+        wrap.style.display = "none";
+        return;
+      }
+      sel.innerHTML = '<option value="">Tự động (Camera sau 1x)</option>' + availableCameras.map((c, idx) =>
+        '<option value="' + esc(c.id) + '"' + (c.id === currentCameraId ? " selected" : "") + '>' + esc(c.label || ("Camera " + (idx + 1))) + '</option>'
+      ).join("");
+    }
+
+    window.toggleCamPicker = function(readerId) {
+      const wrap = document.getElementById(readerId + "_select_wrap");
+      if (!wrap) return;
+      populateCameraSelect(readerId);
+      wrap.style.display = wrap.style.display === "none" ? "block" : "none";
+    };
+
+    window.switchCamById = function(readerId, camId) {
+      if (!activeOnDetected) return;
+      startCamera(readerId, activeOnDetected, camId || "__AUTO__");
+    };
+
+    window.restartActiveCam = function(readerId) {
+      if (!activeOnDetected) return;
+      startCamera(readerId, activeOnDetected, "__AUTO__");
+    };
+
+    window.triggerPhotoQr = function(readerId) {
+      const inp = document.getElementById(readerId + "_file");
+      if (inp) inp.click();
+    };
+
+    window.handlePhotoQrInput = async function(readerId, inputEl) {
+      const file = inputEl.files && inputEl.files[0];
+      inputEl.value = "";
+      if (!file || typeof Html5Qrcode === "undefined") return;
+      setCamStatusMsg(readerId, "Đang đọc mã QR từ ảnh...", false);
+      let helperDiv = document.getElementById("qrFileDecoderHidden");
+      if (!helperDiv) {
+        helperDiv = document.createElement("div");
+        helperDiv.id = "qrFileDecoderHidden";
+        helperDiv.style.display = "none";
+        document.body.appendChild(helperDiv);
+      }
+      let helperQr = null;
+      try {
+        helperQr = new Html5Qrcode("qrFileDecoderHidden", false);
+        const decoded = await helperQr.scanFile(file, false);
+        const clean = String(decoded || "").trim();
+        if (clean && activeOnDetected) {
+          setCamStatusMsg(readerId, "", false);
+          activeOnDetected(clean);
+        } else {
+          setCamStatusMsg(readerId, "Không đọc được mã QR trong ảnh. Hãy chụp rõ và gần hơn.", true);
+        }
+      } catch (e) {
+        setCamStatusMsg(readerId, "Không nhận diện được mã QR trong ảnh. Hãy chụp rõ nét mã QR trên thẻ.", true);
+      } finally {
+        try { if (helperQr) helperQr.clear(); } catch (e) {}
+      }
+    };
+
+    function createHtml5QrInstance(readerId) {
+      const qrFormats = typeof Html5QrcodeSupportedFormats !== "undefined" ? [Html5QrcodeSupportedFormats.QR_CODE] : [0];
+      try {
+        return new Html5Qrcode(readerId, {
+          verbose: false,
+          formatsToSupport: qrFormats,
+          experimentalFeatures: { useBarCodeDetectorIfSupported: supportsBarcodeDetector() }
+        });
+      } catch (e) {
+        return new Html5Qrcode(readerId, false);
+      }
     }
 
     async function startCamera(readerId, onDetected, forceId) {
       await stopCamera();
+      activeReaderId = readerId;
+      activeOnDetected = onDetected;
       const el = document.getElementById(readerId);
       if (!el || typeof Html5Qrcode === "undefined") return;
-      const qrFormats = typeof Html5QrcodeSupportedFormats !== "undefined" ? [Html5QrcodeSupportedFormats.QR_CODE] : [0];
-      try {
-        qrInstance = new Html5Qrcode(readerId, {
-          verbose: false,
-          formatsToSupport: qrFormats,
-          experimentalFeatures: { useBarCodeDetectorIfSupported: true }
-        });
-      } catch (e) {
-        qrInstance = new Html5Qrcode(readerId);
+
+      const ios = isIOS();
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+        setCamStatusMsg(
+          readerId,
+          ios
+            ? 'Trình duyệt trên iPhone chưa hỗ trợ camera trực tiếp. Hãy mở đường link bằng Safari hoặc bấm nút "Chụp QR" bên dưới.'
+            : 'Trình duyệt chưa hỗ trợ camera trực tiếp. Hãy bấm "Chụp QR" hoặc nhập mã thẻ.',
+          true
+        );
+        return;
       }
-      const qrCfg = {
-        fps: 20,
-        qrbox: (w, h) => {
-          const s = Math.max(140, Math.min(240, Math.floor(Math.min(w, h) * 0.78)));
-          return { width: s, height: s };
-        }
-      };
+
+      setCamStatusMsg(readerId, "", false);
+      const fps = ios ? 12 : 18;
 
       const handleHit = (txt) => {
         const clean = String(txt || "").trim();
@@ -506,24 +634,94 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
         onDetected(clean);
       };
 
-      try {
-        if (!forceId) {
+      const attempts = [];
+      const explicitId = forceId && forceId !== "__AUTO__" ? forceId : "";
+
+      if (explicitId) {
+        currentCameraId = explicitId;
+        attempts.push({ target: explicitId, cfg: { fps, disableFlip: false } });
+      } else if (ios) {
+        // On iPhone/iPad: start directly with facingMode environment (skip getCameras() first!)
+        currentCameraId = "";
+        attempts.push({
+          target: { facingMode: "environment" },
+          cfg: { fps, disableFlip: false, videoConstraints: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } } }
+        });
+        attempts.push({ target: { facingMode: "environment" }, cfg: { fps, disableFlip: false } });
+        attempts.push({ target: { facingMode: "user" }, cfg: { fps, disableFlip: false } });
+      } else {
+        try {
           availableCameras = await Html5Qrcode.getCameras();
           currentCameraId = pickDefault1xCamera(availableCameras) || "";
-        } else {
-          currentCameraId = forceId;
+          populateCameraSelect(readerId);
+        } catch (e) {
+          currentCameraId = "";
         }
-        const target = currentCameraId || { facingMode: "environment" };
-        await qrInstance.start(target, qrCfg, handleHit);
-        setTimeout(() => enforceZoom1x(readerId), 350);
-      } catch (e) {
+        if (currentCameraId) {
+          attempts.push({ target: currentCameraId, cfg: { fps, disableFlip: false } });
+        }
+        attempts.push({
+          target: { facingMode: "environment" },
+          cfg: { fps, disableFlip: false, videoConstraints: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } } }
+        });
+        attempts.push({ target: { facingMode: "environment" }, cfg: { fps, disableFlip: false } });
+        attempts.push({ target: { facingMode: "user" }, cfg: { fps, disableFlip: false } });
+      }
+
+      let lastErr = null;
+      for (const att of attempts) {
+        qrInstance = createHtml5QrInstance(readerId);
         try {
-          await qrInstance.start({ facingMode: "environment" }, qrCfg, handleHit);
-          setTimeout(() => enforceZoom1x(readerId), 350);
-        } catch (e2) {
-          try { await qrInstance.start({ facingMode: "user" }, qrCfg, handleHit); } catch (e3) {}
+          await qrInstance.start(att.target, att.cfg, handleHit);
+          setTimeout(() => configureLiveVideo(readerId), 250);
+          if (ios && !availableCameras.length) {
+            Html5Qrcode.getCameras().then(devs => {
+              availableCameras = devs || [];
+              populateCameraSelect(readerId);
+            }).catch(() => {});
+          }
+          return;
+        } catch (err) {
+          lastErr = err;
+          await stopCamera();
         }
       }
+
+      const msg = lastErr && lastErr.message ? lastErr.message : "";
+      setCamStatusMsg(
+        readerId,
+        /NotAllowedError|Permission/i.test(msg)
+          ? (ios ? 'iPhone chưa cấp quyền Camera. Vào Cài đặt → Safari → Camera → Cho phép, hoặc dùng nút "Chụp QR".' : 'Bạn chưa cấp quyền Camera. Hãy cho phép rồi bấm Thử lại.')
+          : (ios ? 'Không mở được camera trực tiếp trên iPhone (nếu mở qua Zalo/Messenger, hãy mở bằng Safari hoặc dùng nút "Chụp QR").' : 'Không khởi động được camera. Hãy bấm "Chụp QR" hoặc nhập mã thẻ.'),
+        true
+      );
+    }
+
+    function renderCamBoxInner(readerId, helperText) {
+      return '<div class="relative overflow-hidden rounded-xl bg-slate-950 aspect-[4/3] sm:aspect-square max-h-[240px] sm:max-h-[340px] mx-auto w-full">' +
+          '<div id="' + readerId + '" class="qr-box w-full h-full"></div>' +
+          '<div aria-hidden="true" class="pointer-events-none absolute inset-0 flex items-center justify-center">' +
+            '<div class="relative w-40 h-40 sm:w-48 sm:h-48">' +
+              '<span class="absolute top-0 left-0 w-5 h-5 border-t-2 border-l-2 border-white/90 rounded-tl-md"></span>' +
+              '<span class="absolute top-0 right-0 w-5 h-5 border-t-2 border-r-2 border-white/90 rounded-tr-md"></span>' +
+              '<span class="absolute bottom-0 left-0 w-5 h-5 border-b-2 border-l-2 border-white/90 rounded-bl-md"></span>' +
+              '<span class="absolute bottom-0 right-0 w-5 h-5 border-b-2 border-r-2 border-white/90 rounded-br-md"></span>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div id="' + readerId + '_status" style="display:none"></div>' +
+        '<input id="' + readerId + '_file" type="file" accept="image/*" capture="environment" onchange="handlePhotoQrInput(\\'' + readerId + '\\', this)" style="display:none" />' +
+        '<div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">' +
+          '<span class="flex-1 min-w-[120px]">' + esc(helperText) + '</span>' +
+          '<div class="flex items-center gap-1.5 shrink-0">' +
+            '<button type="button" onclick="triggerPhotoQr(\\'' + readerId + '\\')" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:text-[#0B3D78] font-medium">Chụp QR</button>' +
+            '<button type="button" onclick="toggleCamPicker(\\'' + readerId + '\\')" class="px-2 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-[#0B3D78] font-medium">Đổi cam</button>' +
+            '<button type="button" onclick="restartActiveCam(\\'' + readerId + '\\')" class="px-2 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 font-medium" title="Bật lại camera">↻</button>' +
+          '</div>' +
+        '</div>' +
+        '<div id="' + readerId + '_select_wrap" style="display:none" class="mt-2 pt-2 border-t border-slate-100">' +
+          '<select id="' + readerId + '_select" onchange="switchCamById(\\'' + readerId + '\\', this.value)" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50"></select>' +
+        '</div>';
     }
 
     // --- CHECK-IN ACTION (0ms INSTANT LOCAL DISPLAY + BACKGROUND SHEET SYNC) ---
@@ -770,8 +968,8 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
           '</div>' +
           '<div class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">' +
             '<div class="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-3 sm:p-4">' +
-              '<div id="staffReader" class="qr-box rounded-xl overflow-hidden bg-slate-950 aspect-[4/3] sm:aspect-square max-h-[220px] sm:max-h-[340px] mx-auto w-full"></div>' +
-              '<form onsubmit="event.preventDefault(); const i=document.getElementById(\\'staffManual\\'); if(i.value.trim()){ performCheckIn(i.value.trim()); i.value=\\'\\'; }" class="mt-3 pt-3 border-t border-slate-100 flex gap-2">' +
+              renderCamBoxInner("staffReader", "Hỗ trợ iPhone (iOS), Android & Webcam.") +
+              '<form onsubmit="event.preventDefault(); const i=document.getElementById(\\'staffManual\\'); if(i.value.trim()){ performCheckIn(i.value.trim()); i.value=\\'\\'; }" class="mt-2.5 pt-2.5 border-t border-slate-100 flex gap-2">' +
                 '<input id="staffManual" type="text" placeholder="Nhập mã thẻ (VD: E28001)..." class="flex-1 px-3 py-2 min-h-[42px] text-sm font-mono font-semibold uppercase border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:border-[#0B3D78]" />' +
                 '<button type="submit" class="px-4 py-2 min-h-[42px] rounded-xl bg-[#0B3D78] text-white text-sm font-semibold shrink-0">Điểm danh</button>' +
               '</form>' +
@@ -923,8 +1121,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
         : "";
       const camBox = showCam
         ? '<div class="mb-4 max-w-md mx-auto bg-white border border-slate-200 rounded-2xl p-3 sm:p-4">' +
-            '<div id="contestantReader" class="qr-box rounded-xl overflow-hidden bg-slate-950 aspect-[4/3] sm:aspect-square max-h-[220px] sm:max-h-[320px] mx-auto w-full"></div>' +
-            '<p class="text-[11px] text-slate-500 mt-2">Quét mã QR trên thẻ — camera sẽ tự tắt ngay khi nhận diện xong.</p>' +
+            renderCamBoxInner("contestantReader", "Camera tự tắt ngay khi nhận diện xong.") +
             '<form onsubmit="event.preventDefault(); const i=document.getElementById(\\'contestantManual\\'); if(i.value.trim()){ lookupContestant(i.value.trim()); i.value=\\'\\'; }" class="mt-2.5 pt-2.5 border-t border-slate-100 flex gap-2">' +
               '<input id="contestantManual" type="text" placeholder="Nhập mã thẻ của bạn (VD: E28001)..." class="flex-1 px-3 py-2 min-h-[40px] text-sm font-mono font-semibold uppercase border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:border-[#0B3D78]" />' +
               '<button type="submit" class="px-4 py-2 min-h-[40px] rounded-xl bg-[#0B3D78] text-white text-sm font-semibold shrink-0">Xem</button>' +
