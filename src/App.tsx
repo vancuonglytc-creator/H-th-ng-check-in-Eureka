@@ -81,6 +81,8 @@ export default function App() {
   const isDemoRef = useRef(isDemoMode);
   isDemoRef.current = isDemoMode;
 
+  const isSyncInFlightRef = useRef(false);
+
   useEffect(() => {
     const onHashChange = () => {
       setLocationState(parseStrictHashLocation());
@@ -126,67 +128,89 @@ export default function App() {
   const syncFromGoogleSheet = useCallback(
     async (options?: { silent?: boolean; forceLive?: boolean }) => {
       if (isDemoRef.current && !options?.forceLive) return;
+      if (isSyncInFlightRef.current && options?.silent) return;
+      isSyncInFlightRef.current = true;
       if (!options?.silent) setIsSyncing(true);
 
-      const result = await fetchParticipantsFromSheet(configRef.current.apiUrl);
+      try {
+        const result = await fetchParticipantsFromSheet(configRef.current.apiUrl);
 
-      if (result.ok) {
-        const mergedRecords = { ...result.records };
-        pendingCheckinsRef.current.forEach(({ code, col, time }) => {
-          const rec = mergedRecords[code];
-          if (rec && !rec.checkins[col]) {
-            mergedRecords[code] = {
-              ...rec,
-              checkins: { ...rec.checkins, [col]: time },
-              extra: { ...rec.extra, [col]: time },
-            };
-          }
-        });
-        setParticipants(mergedRecords);
-        saveCachedParticipants(mergedRecords);
-        setIsDbLoaded(true);
-        setIsLegacyScript(result.isLegacyScript);
-        setConnectionError('');
-        setIsDemoMode(false);
-
-        if (result.remoteConfig && typeof result.remoteConfig === 'object') {
-          setConfig((prev) => {
-            const merged: SystemConfig = {
-              ...prev,
-              ...result.remoteConfig,
-              apiUrl: prev.apiUrl,
-              staffExtraFields: result.remoteConfig?.staffExtraFields?.length
-                ? result.remoteConfig.staffExtraFields
-                : prev.staffExtraFields,
-            };
-            saveLocalConfig(merged);
-            return merged;
+        if (result.ok) {
+          const mergedRecords = { ...result.records };
+          pendingCheckinsRef.current.forEach(({ code, col, time }) => {
+            const rec = mergedRecords[code];
+            if (rec && !rec.checkins[col]) {
+              mergedRecords[code] = {
+                ...rec,
+                checkins: { ...rec.checkins, [col]: time },
+                extra: { ...rec.extra, [col]: time },
+              };
+            }
           });
-        }
-      } else {
-        setConnectionError(result.error || 'Không thể kết nối Google Sheet');
-        if (Object.keys(participantsRef.current).length === 0) {
-          setParticipants(SAMPLE_PARTICIPANTS);
+          setParticipants(mergedRecords);
+          saveCachedParticipants(mergedRecords);
           setIsDbLoaded(true);
-          setIsDemoMode(true);
-        }
-      }
+          setIsLegacyScript(result.isLegacyScript);
+          setConnectionError('');
+          setIsDemoMode(false);
 
-      if (!options?.silent) setIsSyncing(false);
+          if (result.remoteConfig && typeof result.remoteConfig === 'object') {
+            setConfig((prev) => {
+              const merged: SystemConfig = {
+                ...prev,
+                ...result.remoteConfig,
+                apiUrl: prev.apiUrl,
+                staffExtraFields: result.remoteConfig?.staffExtraFields?.length
+                  ? result.remoteConfig.staffExtraFields
+                  : prev.staffExtraFields,
+              };
+              if (JSON.stringify(merged) === JSON.stringify(prev)) return prev;
+              saveLocalConfig(merged);
+              return merged;
+            });
+          }
+        } else {
+          setConnectionError(result.error || 'Không thể kết nối Google Sheet');
+          if (Object.keys(participantsRef.current).length === 0) {
+            setParticipants(SAMPLE_PARTICIPANTS);
+            setIsDbLoaded(true);
+            setIsDemoMode(true);
+          }
+        }
+      } finally {
+        isSyncInFlightRef.current = false;
+        if (!options?.silent) setIsSyncing(false);
+      }
     },
     []
   );
 
+  const activeDataRouteType =
+    locationState.kind === 'valid' && isActiveDataRoute ? locationState.route : null;
+
   useEffect(() => {
-    if (!isActiveDataRoute) return;
+    if (!activeDataRouteType) return;
     void syncFromGoogleSheet({ silent: false });
+
+    const intervalMs = activeDataRouteType === 'quan-tri' ? 5000 : 10000;
     const interval = window.setInterval(() => {
-      if (!isDemoRef.current) {
+      if (!isDemoRef.current && !document.hidden) {
         void syncFromGoogleSheet({ silent: true });
       }
-    }, 30000);
-    return () => window.clearInterval(interval);
-  }, [isActiveDataRoute, syncFromGoogleSheet]);
+    }, intervalMs);
+
+    const onVisibilityChange = () => {
+      if (!document.hidden && !isDemoRef.current) {
+        void syncFromGoogleSheet({ silent: true });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [activeDataRouteType, syncFromGoogleSheet]);
 
   const handleToggleDemoMode = (useDemo: boolean) => {
     if (useDemo) {

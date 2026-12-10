@@ -362,6 +362,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
     }
 
     async function syncDatabase(silent) {
+      if (isSyncing && silent) return;
       const btn = document.getElementById("btnSyncTop");
       if (!silent && btn) { btn.disabled = true; btn.textContent = "Đang đồng bộ..."; }
       isSyncing = true;
@@ -397,10 +398,17 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
           isLegacyScript = entries.length > 0 && !hasFull;
           connectionError = "";
           if (data.config && typeof data.config === "object") {
-            config = Object.assign({}, config, data.config, { apiUrl: config.apiUrl });
-            saveConfigLocal();
+            const mergedCfg = Object.assign({}, config, data.config, { apiUrl: config.apiUrl });
+            if (JSON.stringify(mergedCfg) !== JSON.stringify(config)) {
+              config = mergedCfg;
+              saveConfigLocal();
+            }
           }
-          if (!silent) renderCurrentView(false);
+          if (!silent) {
+            renderCurrentView(false);
+          } else {
+            refreshUiAfterSilentSync();
+          }
         } else {
           connectionError = data.message || "Không tải được dữ liệu từ Google Sheet.";
         }
@@ -409,6 +417,27 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       } finally {
         isSyncing = false;
         if (btn) { btn.disabled = false; btn.textContent = "Đồng bộ"; }
+      }
+    }
+
+    function refreshUiAfterSilentSync() {
+      if (routeKind !== "valid") return;
+      if (currentRoute === "quan-tri" && isAdminAuthed) {
+        if (adminTab !== "stats") return;
+        const activeTag = document.activeElement && document.activeElement.tagName;
+        if (activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT") return;
+        const prevScrollY = window.scrollY;
+        renderAdminView();
+        window.scrollTo(0, prevScrollY);
+        return;
+      }
+      if (currentRoute === "diem-danh") {
+        if (activeSession) renderStaffResultOnly();
+        else renderStaffView(false);
+        return;
+      }
+      if (currentRoute === "thi-sinh") {
+        if (contestantCode && !contestantScannerOpen) renderContestantResultOnly();
       }
     }
 
@@ -1263,11 +1292,29 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       if (isAuthorizedDataRoute() && !isDbLoaded) syncDatabase(false);
     });
 
+    let autoSyncTimer = null;
+    function scheduleAutoSync() {
+      if (autoSyncTimer) clearTimeout(autoSyncTimer);
+      const delay = currentRoute === "quan-tri" && isAdminAuthed ? 5000 : 10000;
+      autoSyncTimer = setTimeout(async () => {
+        if (isAuthorizedDataRoute() && !document.hidden) {
+          await syncDatabase(true);
+        }
+        scheduleAutoSync();
+      }, delay);
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && isAuthorizedDataRoute()) {
+        syncDatabase(true);
+      }
+    });
+
     window.onload = function() {
       parseLocation();
       renderCurrentView(true);
       if (isAuthorizedDataRoute()) syncDatabase(false);
-      setInterval(() => { if (isAuthorizedDataRoute()) syncDatabase(true); }, 30000);
+      scheduleAutoSync();
     };
   <\/script>
 </body>
