@@ -1110,9 +1110,6 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       }
 
       const regionLabel = isHCM(p.region) ? "TP.HCM" : (p.region || "Tỉnh");
-      const topicsHtml = p.topics.length
-        ? p.topics.map((t, i) => '<li class="flex items-start gap-1.5 text-[13px] sm:text-[15px] font-semibold text-slate-900 leading-snug"><span class="font-mono text-[11px] font-bold text-[#0B3D78] mt-0.5 shrink-0">0' + (i + 1) + '.</span><span>' + esc(t) + '</span></li>').join("")
-        : '<p class="text-xs text-slate-500 italic">Chưa gán thông tin đề tài</p>';
 
       const extraFieldsHtml = config.contestantExtraFields.filter(f => f.enabled).map(f => {
         const val = getFieldVal(p, f.columnName);
@@ -1151,11 +1148,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
             '<p class="text-xs sm:text-sm text-slate-600 mt-0.5 leading-snug">' + esc(p.unit) + '</p></div>' +
             '<div class="text-right shrink-0"><div class="text-[11px] text-slate-500">Mã thẻ</div><div class="text-xl sm:text-3xl font-mono font-bold text-red-600 tabular-nums leading-tight">' + esc(p.cardCode) + '</div></div>' +
           '</div>' +
-          '<div class="mt-3 rounded-xl bg-sky-50/75 border border-sky-200 px-3 py-2.5 sm:p-3.5">' +
-            '<div class="flex flex-wrap items-center justify-between gap-1 mb-1"><span class="text-[11px] font-semibold text-[#0B3D78]">Đề tài dự thi (' + p.topics.length + ')</span><span class="text-[11px] text-slate-600">Lĩnh vực: <strong class="text-slate-900">' + esc(p.field || "Chưa cập nhật") + '</strong></span></div>' +
-            '<ul class="space-y-1">' + topicsHtml + '</ul>' +
-          '</div>' +
-          '<dl class="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 pt-2.5 border-t border-slate-100">' +
+          '<dl class="mt-3 grid grid-cols-2 gap-x-3 gap-y-2">' +
             '<div class="min-w-0"><dt class="text-[11px] text-slate-500">Lĩnh vực chính</dt><dd class="text-[13px] sm:text-sm font-semibold text-slate-900 leading-snug mt-0.5">' + esc(p.field || "Chưa cập nhật") + '</dd></div>' +
             '<div class="min-w-0"><dt class="text-[11px] text-slate-500">Vai trò</dt><dd class="text-[13px] sm:text-sm font-semibold text-slate-900 leading-snug mt-0.5">' + esc(p.role || "Chưa cập nhật") + '</dd></div>' +
             extraFieldsHtml +

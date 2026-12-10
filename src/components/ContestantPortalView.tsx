@@ -207,40 +207,8 @@ export const ContestantPortalView: React.FC<ContestantPortalViewProps> = ({
               </div>
             </div>
 
-            {/* Compact Highlighted Topics */}
-            <div className="mt-3 rounded-xl bg-sky-50/75 border border-sky-200 px-3 py-2.5 sm:p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
-                <span className="text-[11px] font-semibold text-[#0B3D78]">
-                  Đề tài dự thi ({selectedParticipant.topics.length})
-                </span>
-                <span className="text-[11px] font-medium text-slate-600">
-                  Lĩnh vực:{' '}
-                  <strong className="text-slate-900">
-                    {selectedParticipant.field || 'Chưa cập nhật'}
-                  </strong>
-                </span>
-              </div>
-              {selectedParticipant.topics.length > 0 ? (
-                <ul className="space-y-1">
-                  {selectedParticipant.topics.map((topic, index) => (
-                    <li
-                      key={`${topic}-${index}`}
-                      className="flex items-start gap-1.5 text-[13px] sm:text-[15px] font-semibold text-slate-900 leading-snug"
-                    >
-                      <span className="font-mono text-[11px] font-bold text-[#0B3D78] mt-0.5 shrink-0 tabular-nums">
-                        0{index + 1}.
-                      </span>
-                      <span>{topic}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-xs text-slate-500 italic">Chưa gán thông tin đề tài</p>
-              )}
-            </div>
-
             {/* Compact 2-Column Logistics Grid even on mobile */}
-            <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 pt-2.5 border-t border-slate-100">
+            <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2">
               <div className="min-w-0">
                 <dt className="text-[11px] text-slate-500">Lĩnh vực chính</dt>
                 <dd className="text-[13px] sm:text-sm font-semibold text-slate-900 leading-snug mt-0.5">
