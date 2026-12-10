@@ -29,7 +29,8 @@ interface StaffScannerViewProps {
   isDemoMode: boolean;
   onPerformCheckIn: (
     rawCode: string,
-    session: CheckInSessionConfig
+    session: CheckInSessionConfig,
+    onSyncComplete?: (updated: ScanResultPayload) => void
   ) => Promise<ScanResultPayload>;
 }
 
@@ -80,7 +81,14 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
 
   const handleScanCode = async (rawCode: string) => {
     if (!activeSession) return;
-    const result = await onPerformCheckIn(rawCode, activeSession);
+    const result = await onPerformCheckIn(rawCode, activeSession, (updated) => {
+      setLatestResult((prev) =>
+        prev && prev.scannedAt === updated.scannedAt ? updated : prev
+      );
+      setSessionHistory((prev) =>
+        prev.map((item) => (item.scannedAt === updated.scannedAt ? updated : item))
+      );
+    });
     setLatestResult(result);
     setSessionHistory((prev) => [result, ...prev.slice(0, 14)]);
   };
@@ -167,20 +175,18 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
   );
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
+    <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-6">
       {/* Active Session Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5 mb-5 border-b border-slate-200">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-slate-500">
-            <span>Đang điểm danh</span>
+      <div className="flex items-center justify-between gap-2 pb-3 mb-3.5 sm:pb-4 sm:mb-5 border-b border-slate-200">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-slate-500">
+            <span className="truncate">{activeSession.group}</span>
             <span aria-hidden="true">·</span>
-            <span>{activeSession.group}</span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums font-medium text-slate-700">
+            <span className="tabular-nums font-semibold text-slate-700 shrink-0">
               {currentCheckedCount} / {currentEligibleTotal} đã quét
             </span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5">
+          <h1 className="text-base sm:text-2xl font-bold text-slate-900 mt-0.5 truncate">
             {activeSession.label}
           </h1>
         </div>
@@ -191,30 +197,31 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
             setActiveSession(null);
             setLatestResult(null);
           }}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 min-h-[40px] sm:min-h-[44px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          Đổi mục điểm danh
+          <span className="hidden sm:inline">Đổi mục điểm danh</span>
+          <span className="sm:hidden">Đổi mục</span>
         </button>
       </div>
 
       {/* Main 2-Column Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
         {/* Left: Live QR Scanner */}
         <div className="lg:col-span-5">
           <QrCameraScanner
             onCodeDetected={(code) => void handleScanCode(code)}
-            placeholder="Nhập mã thẻ để điểm danh (VD: E28001)..."
+            placeholder="Nhập mã thẻ (VD: E28001)..."
             submitLabel="Điểm danh"
-            helperText={`Quét liên tục cho mục "${activeSession.label}". Dữ liệu tự động lưu vào cột tương ứng.`}
+            helperText={`Quét liên tục cho mục "${activeSession.label}".`}
           />
         </div>
 
-        {/* Right: Scan Result Focal Card + Session Log */}
-        <div className="lg:col-span-7 space-y-6">
+        {/* Right: Compact Scan Result Focal Card + Session Log */}
+        <div className="lg:col-span-7 space-y-4 sm:space-y-6">
           {latestResult ? (
             <div
-              className={`rounded-2xl border p-5 sm:p-6 transition-colors ${
+              className={`rounded-2xl border p-3.5 sm:p-5 transition-colors ${
                 latestResult.status === 'SUCCESS'
                   ? 'bg-emerald-50/70 border-emerald-200'
                   : latestResult.status === 'ALREADY_CHECKED'
@@ -222,21 +229,21 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                   : 'bg-red-50/80 border-red-200'
               }`}
             >
-              {/* Status Header */}
-              <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-black/8">
-                <div className="flex items-start gap-3">
+              {/* Compact Status Header */}
+              <div className="pb-2.5 border-b border-black/8">
+                <div className="flex items-start gap-2">
                   {latestResult.status === 'SUCCESS' && (
-                    <CheckCircle2 className="w-6 h-6 text-emerald-700 shrink-0 mt-0.5" />
+                    <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
                   )}
                   {latestResult.status === 'ALREADY_CHECKED' && (
-                    <AlertTriangle className="w-6 h-6 text-amber-700 shrink-0 mt-0.5" />
+                    <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
                   )}
                   {(latestResult.status === 'NOT_FOUND' || latestResult.status === 'ERROR') && (
-                    <XCircle className="w-6 h-6 text-red-700 shrink-0 mt-0.5" />
+                    <XCircle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
                   )}
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <h2
-                      className={`text-lg font-bold leading-snug ${
+                      className={`text-[15px] sm:text-base font-bold leading-snug ${
                         latestResult.status === 'SUCCESS'
                           ? 'text-emerald-900'
                           : latestResult.status === 'ALREADY_CHECKED'
@@ -246,95 +253,99 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                     >
                       {latestResult.message}
                     </h2>
-                    {latestResult.checkTime && (
-                      <div className="flex items-center gap-1.5 text-sm text-slate-700 mt-1 tabular-nums">
-                        <Clock className="w-4 h-4 text-slate-500" />
-                        <span>
-                          {latestResult.status === 'ALREADY_CHECKED'
-                            ? 'Đã điểm danh lúc: '
-                            : 'Ghi nhận lúc: '}
-                          <strong className="font-mono font-semibold">
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 mt-1 text-xs text-slate-600 tabular-nums">
+                      {latestResult.checkTime && (
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                          <strong className="font-mono font-semibold text-slate-800">
                             {latestResult.checkTime}
                           </strong>
                         </span>
-                      </div>
-                    )}
+                      )}
+                      {latestResult.syncState && (
+                        <span
+                          className={`text-[11px] font-medium ${
+                            latestResult.syncState === 'error'
+                              ? 'text-red-700'
+                              : latestResult.syncState === 'saving'
+                              ? 'text-[#0B3D78]'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          {latestResult.syncState === 'saving'
+                            ? 'Đang lưu Sheet...'
+                            : latestResult.syncState === 'synced'
+                            ? 'Đã lưu Sheet'
+                            : latestResult.syncState === 'offline'
+                            ? 'Chế độ mẫu'
+                            : 'Lỗi đồng bộ Sheet'}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
-
-                {latestResult.syncState && (
-                  <span className="text-xs font-medium text-slate-600 tabular-nums">
-                    {latestResult.syncState === 'saving'
-                      ? 'Đang lưu Google Sheet...'
-                      : latestResult.syncState === 'synced'
-                      ? 'Đã đồng bộ Google Sheet'
-                      : latestResult.syncState === 'offline'
-                      ? 'Đã lưu tạm (Chế độ mẫu)'
-                      : 'Lỗi đồng bộ Sheet'}
-                  </span>
-                )}
               </div>
 
-              {/* Participant Details */}
+              {/* Participant Details (Compact Mobile-First Layout) */}
               {latestResult.participant && (
-                <div className="mt-5 space-y-5">
-                  {/* Top Identity: Red Card Code + Name */}
-                  <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-medium text-slate-500">Họ và tên</div>
-                      <div className="text-2xl font-bold text-slate-900 mt-0.5">
+                <div className="mt-3 space-y-2.5 sm:space-y-3.5">
+                  {/* Top Identity: Side-by-side Name + Red Card Code even on mobile */}
+                  <div className="flex items-baseline justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-medium text-slate-500">Họ và tên</div>
+                      <div className="text-lg sm:text-2xl font-bold text-slate-900 leading-tight truncate">
                         {latestResult.participant.name || 'Chưa có họ tên'}
                       </div>
                     </div>
-                    <div className="sm:text-right">
-                      <div className="text-xs font-medium text-slate-500">Mã số thẻ</div>
-                      <div className="text-2xl sm:text-3xl font-mono font-bold text-red-600 tracking-tight tabular-nums mt-0.5">
+                    <div className="text-right shrink-0">
+                      <div className="text-[11px] font-medium text-slate-500">Mã thẻ</div>
+                      <div className="text-xl sm:text-3xl font-mono font-bold text-red-600 tracking-tight tabular-nums leading-tight">
                         {latestResult.participant.cardCode}
                       </div>
                     </div>
                   </div>
 
-                  {/* Fee Payment Status Banner */}
+                  {/* Fee Payment Status Banner (Compact) */}
                   {(() => {
                     const feeStatus = getParticipantFeeStatus(latestResult.participant!);
                     if (!feeStatus) return null;
                     return feeStatus.paid ? (
-                      <div className="rounded-xl bg-emerald-100/80 border border-emerald-300 px-4 py-3 flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-2.5">
-                          <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
-                          <span className="text-sm sm:text-[15px] font-bold text-emerald-900">
+                      <div className="rounded-xl bg-emerald-100/85 border border-emerald-300 px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                          <span className="text-xs sm:text-sm font-bold text-emerald-900 truncate">
                             {feeStatus.label}
                           </span>
                         </div>
                         {feeStatus.tier && (
-                          <span className="text-xs font-mono font-semibold text-emerald-800 shrink-0">
+                          <span className="text-[11px] sm:text-xs font-mono font-semibold text-emerald-800 shrink-0">
                             Mức: {feeStatus.tier}
                           </span>
                         )}
                       </div>
                     ) : (
-                      <div className="rounded-xl bg-red-600 px-4 py-3.5 flex items-center gap-3 text-white shadow-sm">
-                        <AlertTriangle className="w-5 h-5 text-white shrink-0" />
-                        <span className="text-sm sm:text-base font-bold tracking-tight">
+                      <div className="rounded-xl bg-red-600 px-3 py-2.5 flex items-center gap-2 text-white shadow-sm">
+                        <AlertTriangle className="w-4 h-4 text-white shrink-0" />
+                        <span className="text-xs sm:text-sm font-bold tracking-tight">
                           {feeStatus.label}
                         </span>
                       </div>
                     );
                   })()}
 
-                  {/* Highlighted Topics List */}
-                  <div className="rounded-xl bg-white border border-sky-200 p-4">
-                    <div className="text-xs font-semibold text-[#0B3D78] mb-2">
-                      Danh sách đề tài dự thi ({latestResult.participant.topics.length})
+                  {/* Highlighted Topics List (Compact) */}
+                  <div className="rounded-xl bg-white border border-sky-200 px-3 py-2.5 sm:p-3.5">
+                    <div className="text-[11px] font-semibold text-[#0B3D78] mb-1">
+                      Đề tài dự thi ({latestResult.participant.topics.length})
                     </div>
                     {latestResult.participant.topics.length > 0 ? (
-                      <ul className="space-y-2">
+                      <ul className="space-y-1">
                         {latestResult.participant.topics.map((topic, idx) => (
                           <li
                             key={`${topic}-${idx}`}
-                            className="flex items-start gap-2.5 text-[15px] font-semibold text-slate-900 leading-snug"
+                            className="flex items-start gap-1.5 text-[13px] sm:text-[15px] font-semibold text-slate-900 leading-snug"
                           >
-                            <span className="font-mono text-xs font-bold text-[#0B3D78] mt-1 shrink-0 tabular-nums">
+                            <span className="font-mono text-[11px] font-bold text-[#0B3D78] mt-0.5 shrink-0 tabular-nums">
                               0{idx + 1}.
                             </span>
                             <span>{topic}</span>
@@ -342,27 +353,27 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                         ))}
                       </ul>
                     ) : (
-                      <p className="text-sm text-slate-500 italic">Chưa gán thông tin đề tài</p>
+                      <p className="text-xs text-slate-500 italic">Chưa gán thông tin đề tài</p>
                     )}
                   </div>
 
-                  {/* Structured Metadata Grid (Clean unboxed dividers) */}
-                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3.5 bg-white border border-slate-200/80 rounded-xl p-4">
-                    <div>
-                      <dt className="text-xs text-slate-500">Lĩnh vực chính</dt>
-                      <dd className="text-sm font-semibold text-slate-900 mt-0.5">
+                  {/* Compact 2-Column Metadata Grid (even on mobile!) */}
+                  <dl className="grid grid-cols-2 gap-x-3 gap-y-2 bg-white border border-slate-200/80 rounded-xl p-3 sm:p-3.5">
+                    <div className="min-w-0">
+                      <dt className="text-[11px] text-slate-500">Lĩnh vực chính</dt>
+                      <dd className="text-[13px] sm:text-sm font-semibold text-slate-900 leading-snug mt-0.5">
                         {latestResult.participant.field || 'Chưa cập nhật'}
                       </dd>
                     </div>
-                    <div>
-                      <dt className="text-xs text-slate-500">Vai trò</dt>
-                      <dd className="text-sm font-semibold text-slate-900 mt-0.5">
+                    <div className="min-w-0">
+                      <dt className="text-[11px] text-slate-500">Vai trò</dt>
+                      <dd className="text-[13px] sm:text-sm font-semibold text-slate-900 leading-snug mt-0.5">
                         {latestResult.participant.role || 'Chưa cập nhật'}
                       </dd>
                     </div>
-                    <div className="sm:col-span-2 pt-2.5 border-t border-slate-100">
-                      <dt className="text-xs text-slate-500">Đơn vị</dt>
-                      <dd className="text-sm font-semibold text-slate-900 mt-0.5">
+                    <div className="col-span-2 pt-2 border-t border-slate-100">
+                      <dt className="text-[11px] text-slate-500">Đơn vị</dt>
+                      <dd className="text-[13px] sm:text-sm font-semibold text-slate-900 leading-snug mt-0.5">
                         {latestResult.participant.unit || 'Chưa cập nhật'}
                       </dd>
                     </div>
@@ -376,14 +387,18 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                         );
                         if (!rawVal && !fieldCfg.emptyText) return null;
                         const displayVal = rawVal || fieldCfg.emptyText;
+                        const isWide =
+                          fieldCfg.columnName === 'Ghi chú' || displayVal.length > 28;
                         return (
                           <div
                             key={fieldCfg.id}
-                            className="pt-2.5 border-t border-slate-100"
+                            className={`pt-2 border-t border-slate-100 min-w-0 ${
+                              isWide ? 'col-span-2' : ''
+                            }`}
                           >
-                            <dt className="text-xs text-slate-500">{fieldCfg.label}</dt>
+                            <dt className="text-[11px] text-slate-500">{fieldCfg.label}</dt>
                             <dd
-                              className={`text-sm font-semibold mt-0.5 ${
+                              className={`text-[13px] sm:text-sm font-semibold leading-snug mt-0.5 ${
                                 rawVal ? 'text-slate-900' : 'text-slate-500'
                               }`}
                             >
@@ -397,15 +412,15 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
               )}
             </div>
           ) : (
-            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center">
-              <div className="w-12 h-12 rounded-xl bg-slate-100 text-slate-500 mx-auto flex items-center justify-center mb-3">
-                <QrCode className="w-6 h-6" />
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center">
+              <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-500 mx-auto flex items-center justify-center mb-2.5">
+                <QrCode className="w-5 h-5" />
               </div>
-              <h2 className="text-base font-semibold text-slate-900">
+              <h2 className="text-sm sm:text-base font-semibold text-slate-900">
                 Sẵn sàng quét thẻ thí sinh
               </h2>
-              <p className="text-sm text-slate-500 mt-1 max-w-md mx-auto">
-                Thông tin thí sinh và xác nhận thời gian điểm danh cho mục{' '}
+              <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-md mx-auto">
+                Thông tin thí sinh cho mục{' '}
                 <strong className="text-slate-800">{activeSession.label}</strong> sẽ hiển thị ngay
                 tại đây sau khi quét.
               </p>

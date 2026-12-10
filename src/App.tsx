@@ -18,7 +18,9 @@ import {
 import {
   clearCheckInInSheet,
   fetchParticipantsFromSheet,
+  loadCachedParticipants,
   loadLocalConfig,
+  saveCachedParticipants,
   saveConfigToSheet,
   saveLocalConfig,
   submitCheckInToSheet,
@@ -52,8 +54,12 @@ export default function App() {
   const [config, setConfig] = useState<SystemConfig>(() =>
     loadLocalConfig(DEFAULT_SYSTEM_CONFIG)
   );
-  const [participants, setParticipants] = useState<Record<string, ParticipantRecord>>({});
-  const [isDbLoaded, setIsDbLoaded] = useState<boolean>(false);
+  const [participants, setParticipants] = useState<Record<string, ParticipantRecord>>(() =>
+    loadCachedParticipants()
+  );
+  const [isDbLoaded, setIsDbLoaded] = useState<boolean>(
+    () => Object.keys(loadCachedParticipants()).length > 0
+  );
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isDemoMode, setIsDemoMode] = useState<boolean>(false);
   const [isLegacyScript, setIsLegacyScript] = useState<boolean>(false);
@@ -61,6 +67,13 @@ export default function App() {
 
   const participantsRef = useRef(participants);
   participantsRef.current = participants;
+
+  const isDbLoadedRef = useRef(isDbLoaded);
+  isDbLoadedRef.current = isDbLoaded;
+
+  const pendingCheckinsRef = useRef<Map<string, { code: string; col: string; time: string }>>(
+    new Map()
+  );
 
   const configRef = useRef(config);
   configRef.current = config;
@@ -118,7 +131,19 @@ export default function App() {
       const result = await fetchParticipantsFromSheet(configRef.current.apiUrl);
 
       if (result.ok) {
-        setParticipants(result.records);
+        const mergedRecords = { ...result.records };
+        pendingCheckinsRef.current.forEach(({ code, col, time }) => {
+          const rec = mergedRecords[code];
+          if (rec && !rec.checkins[col]) {
+            mergedRecords[code] = {
+              ...rec,
+              checkins: { ...rec.checkins, [col]: time },
+              extra: { ...rec.extra, [col]: time },
+            };
+          }
+        });
+        setParticipants(mergedRecords);
+        saveCachedParticipants(mergedRecords);
         setIsDbLoaded(true);
         setIsLegacyScript(result.isLegacyScript);
         setConnectionError('');
@@ -193,7 +218,7 @@ export default function App() {
     setParticipants((prev) => {
       const target = prev[cardCode];
       if (!target) return prev;
-      return {
+      const next = {
         ...prev,
         [cardCode]: {
           ...target,
@@ -207,15 +232,19 @@ export default function App() {
           },
         },
       };
+      if (!isDemoRef.current) saveCachedParticipants(next);
+      return next;
     });
   };
 
   const handlePerformCheckIn = async (
     rawCode: string,
-    session: CheckInSessionConfig
+    session: CheckInSessionConfig,
+    onSyncComplete?: (updated: ScanResultPayload) => void
   ): Promise<ScanResultPayload> => {
     const code = String(rawCode || '').trim().toUpperCase();
     const nowStr = formatNowVN();
+    const scanId = Date.now() + Math.random();
     const currentMap = participantsRef.current;
 
     if (!code) {
@@ -224,13 +253,13 @@ export default function App() {
         message: 'Mã thẻ không hợp lệ.',
         sessionColumn: session.columnName,
         sessionLabel: session.label,
-        scannedAt: Date.now(),
+        scannedAt: scanId,
       };
     }
 
     const existingPerson = currentMap[code];
 
-    if (isDbLoaded) {
+    if (isDbLoadedRef.current) {
       if (!existingPerson) {
         playFeedbackTone('ERROR');
         return {
@@ -238,7 +267,7 @@ export default function App() {
           message: `Không tìm thấy mã số thẻ "${code}" trong danh sách thí sinh.`,
           sessionColumn: session.columnName,
           sessionLabel: session.label,
-          scannedAt: Date.now(),
+          scannedAt: scanId,
         };
       }
 
@@ -247,13 +276,13 @@ export default function App() {
         playFeedbackTone('WARN');
         return {
           status: 'ALREADY_CHECKED',
-          message: `Cảnh báo: Thí sinh đã điểm danh mục "${session.label}" trước đó!`,
+          message: `Cảnh báo: Đã điểm danh "${session.label}" trước đó!`,
           sessionColumn: session.columnName,
           sessionLabel: session.label,
           checkTime: priorTime,
           participant: existingPerson,
           syncState: isDemoRef.current ? 'offline' : 'synced',
-          scannedAt: Date.now(),
+          scannedAt: scanId,
         };
       }
 
@@ -275,63 +304,89 @@ export default function App() {
           checkTime: nowStr,
           participant: optimisticParticipant,
           syncState: 'offline',
-          scannedAt: Date.now(),
+          scannedAt: scanId,
         };
       }
 
-      const remoteRes = await submitCheckInToSheet(
-        configRef.current.apiUrl,
-        code,
-        session.columnName,
-        nowStr
-      );
-
-      if (remoteRes.status === 'ALREADY_CHECKED') {
-        const authTime = remoteRes.checkTime || nowStr;
-        updateParticipantCheckinLocal(code, session.columnName, authTime);
-        playFeedbackTone('WARN');
-        return {
-          status: 'ALREADY_CHECKED',
-          message: `Cảnh báo: Thí sinh đã điểm danh mục "${session.label}" trước đó!`,
-          sessionColumn: session.columnName,
-          sessionLabel: session.label,
-          checkTime: authTime,
-          participant: remoteRes.participant || optimisticParticipant,
-          syncState: 'synced',
-          scannedAt: Date.now(),
-        };
-      }
-
-      if (remoteRes.status === 'SUCCESS') {
-        const confirmedTime = remoteRes.checkTime || nowStr;
-        if (remoteRes.participant) {
-          setParticipants((prev) => ({
-            ...prev,
-            [code]: remoteRes.participant!,
-          }));
-        }
-        return {
-          status: 'SUCCESS',
-          message: 'Điểm danh thành công!',
-          sessionColumn: session.columnName,
-          sessionLabel: session.label,
-          checkTime: confirmedTime,
-          participant: remoteRes.participant || optimisticParticipant,
-          syncState: 'synced',
-          scannedAt: Date.now(),
-        };
-      }
-
-      return {
+      const optimisticResult: ScanResultPayload = {
         status: 'SUCCESS',
-        message: 'Đã ghi nhận tạm trên máy (lỗi đồng bộ Google Sheet)',
+        message: 'Điểm danh thành công!',
         sessionColumn: session.columnName,
         sessionLabel: session.label,
         checkTime: nowStr,
         participant: optimisticParticipant,
-        syncState: 'error',
-        scannedAt: Date.now(),
+        syncState: 'saving',
+        scannedAt: scanId,
       };
+
+      // Sync to Google Sheet in the background without blocking the UI (0ms scan response)
+      const pendingKey = `${code}::${session.columnName}`;
+      pendingCheckinsRef.current.set(pendingKey, {
+        code,
+        col: session.columnName,
+        time: nowStr,
+      });
+
+      void submitCheckInToSheet(
+        configRef.current.apiUrl,
+        code,
+        session.columnName,
+        nowStr
+      ).then((remoteRes) => {
+        pendingCheckinsRef.current.delete(pendingKey);
+
+        if (remoteRes.status === 'ALREADY_CHECKED') {
+          const authTime = remoteRes.checkTime || nowStr;
+          updateParticipantCheckinLocal(code, session.columnName, authTime);
+          playFeedbackTone('WARN');
+          onSyncComplete?.({
+            status: 'ALREADY_CHECKED',
+            message: `Cảnh báo: Đã điểm danh "${session.label}" trước đó!`,
+            sessionColumn: session.columnName,
+            sessionLabel: session.label,
+            checkTime: authTime,
+            participant: remoteRes.participant || optimisticParticipant,
+            syncState: 'synced',
+            scannedAt: scanId,
+          });
+          return;
+        }
+
+        if (remoteRes.status === 'SUCCESS') {
+          const confirmedTime = remoteRes.checkTime || nowStr;
+          if (remoteRes.participant) {
+            setParticipants((prev) => {
+              const next = { ...prev, [code]: remoteRes.participant! };
+              saveCachedParticipants(next);
+              return next;
+            });
+          }
+          onSyncComplete?.({
+            status: 'SUCCESS',
+            message: 'Điểm danh thành công!',
+            sessionColumn: session.columnName,
+            sessionLabel: session.label,
+            checkTime: confirmedTime,
+            participant: remoteRes.participant || optimisticParticipant,
+            syncState: 'synced',
+            scannedAt: scanId,
+          });
+          return;
+        }
+
+        onSyncComplete?.({
+          status: 'SUCCESS',
+          message: 'Đã ghi nhận tạm trên máy (lỗi đồng bộ Sheet)',
+          sessionColumn: session.columnName,
+          sessionLabel: session.label,
+          checkTime: nowStr,
+          participant: optimisticParticipant,
+          syncState: 'error',
+          scannedAt: scanId,
+        });
+      });
+
+      return optimisticResult;
     }
 
     const remoteRes = await submitCheckInToSheet(
@@ -344,7 +399,11 @@ export default function App() {
     if (remoteRes.status === 'SUCCESS') {
       playFeedbackTone('SUCCESS');
       if (remoteRes.participant) {
-        setParticipants((prev) => ({ ...prev, [code]: remoteRes.participant! }));
+        setParticipants((prev) => {
+          const next = { ...prev, [code]: remoteRes.participant! };
+          saveCachedParticipants(next);
+          return next;
+        });
       }
       return {
         status: 'SUCCESS',
@@ -354,7 +413,7 @@ export default function App() {
         checkTime: remoteRes.checkTime || nowStr,
         participant: remoteRes.participant,
         syncState: 'synced',
-        scannedAt: Date.now(),
+        scannedAt: scanId,
       };
     }
 
@@ -362,13 +421,13 @@ export default function App() {
       playFeedbackTone('WARN');
       return {
         status: 'ALREADY_CHECKED',
-        message: `Cảnh báo: Thí sinh đã điểm danh mục "${session.label}" trước đó!`,
+        message: `Cảnh báo: Đã điểm danh "${session.label}" trước đó!`,
         sessionColumn: session.columnName,
         sessionLabel: session.label,
         checkTime: remoteRes.checkTime,
         participant: remoteRes.participant,
         syncState: 'synced',
-        scannedAt: Date.now(),
+        scannedAt: scanId,
       };
     }
 
@@ -378,7 +437,7 @@ export default function App() {
       message: remoteRes.message || `Không tìm thấy mã thẻ "${code}".`,
       sessionColumn: session.columnName,
       sessionLabel: session.label,
-      scannedAt: Date.now(),
+      scannedAt: scanId,
     };
   };
 

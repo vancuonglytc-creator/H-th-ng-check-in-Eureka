@@ -1,6 +1,29 @@
 import type { ParticipantRecord, SystemConfig } from '../types/eureka';
 
 const CONFIG_STORAGE_KEY = 'eureka28_system_config_v1';
+const PARTICIPANTS_CACHE_KEY = 'eureka28_participants_cache_v1';
+
+export function loadCachedParticipants(): Record<string, ParticipantRecord> {
+  try {
+    const raw = localStorage.getItem(PARTICIPANTS_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, ParticipantRecord>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveCachedParticipants(records: Record<string, ParticipantRecord>) {
+  try {
+    localStorage.setItem(PARTICIPANTS_CACHE_KEY, JSON.stringify(records));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export function loadLocalConfig(fallback: SystemConfig): SystemConfig {
   try {

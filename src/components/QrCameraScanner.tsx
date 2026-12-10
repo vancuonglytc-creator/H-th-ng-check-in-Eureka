@@ -1,5 +1,9 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Html5Qrcode, type CameraDevice } from 'html5-qrcode';
+import {
+  Html5Qrcode,
+  Html5QrcodeSupportedFormats,
+  type CameraDevice,
+} from 'html5-qrcode';
 import { Camera, RefreshCw, Search, VideoOff } from 'lucide-react';
 
 interface QrCameraScannerProps {
@@ -106,17 +110,22 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
     const container = document.getElementById(readerId);
     if (!container) return;
 
-    const qr = new Html5Qrcode(readerId);
+    const qr = new Html5Qrcode(readerId, {
+      verbose: false,
+      formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+      experimentalFeatures: {
+        useBarCodeDetectorIfSupported: true,
+      },
+    });
     scannerRef.current = qr;
 
     const config = {
-      fps: 15,
+      fps: 20,
       qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
         const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
-        const size = Math.max(180, Math.min(260, Math.floor(minEdge * 0.72)));
+        const size = Math.max(140, Math.min(240, Math.floor(minEdge * 0.78)));
         return { width: size, height: size };
       },
-      aspectRatio: 1.0,
     };
 
     const handleSuccess = (decodedText: string) => {
@@ -231,9 +240,9 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+    <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4">
       {/* Camera Viewport */}
-      <div className="relative overflow-hidden rounded-xl bg-slate-950 aspect-square max-h-[380px] mx-auto w-full flex items-center justify-center">
+      <div className="relative overflow-hidden rounded-xl bg-slate-950 aspect-[4/3] sm:aspect-square max-h-[220px] sm:max-h-[340px] mx-auto w-full flex items-center justify-center">
         <div id={readerId} className="qr-reader-container w-full h-full" />
 
         {cameraState === 'starting' && (
@@ -310,7 +319,7 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
       )}
 
       {/* Manual Card Code Fallback */}
-      <form onSubmit={handleManualSubmit} className="mt-4 pt-4 border-t border-slate-100 flex gap-2">
+      <form onSubmit={handleManualSubmit} className="mt-3 pt-3 border-t border-slate-100 flex gap-2">
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input

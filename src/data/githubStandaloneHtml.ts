@@ -61,6 +61,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
     const BAKED_CONFIG = ${safeConfigJson};
     const APPS_SCRIPT_TEMPLATE = ${safeAppsScriptJson};
     const CONFIG_KEY = "eureka28_gh_config_v1";
+    const PARTICIPANTS_CACHE_KEY = "eureka28_gh_participants_cache_v1";
     const ADMIN_SESSION_KEY = "eureka28_admin_authed_v1";
     const ADMIN_PASS_HASH = "${ADMIN_PASSWORD_SHA256}";
     const ROUTE_STAFF = "${ROUTE_PATHS['diem-danh']}";
@@ -68,8 +69,9 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
     const ROUTE_ADMIN = "${ROUTE_PATHS['quan-tri']}";
 
     let config = loadConfig();
-    let participants = {};
-    let isDbLoaded = false;
+    let participants = loadParticipantsCache();
+    let isDbLoaded = Object.keys(participants).length > 0;
+    let pendingCheckins = {};
     let isSyncing = false;
     let isLegacyScript = false;
     let connectionError = "";
@@ -96,6 +98,21 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
     let currentCameraId = "";
     let lastCode = "";
     let lastCodeTs = 0;
+
+    function loadParticipantsCache() {
+      try {
+        const raw = localStorage.getItem(PARTICIPANTS_CACHE_KEY);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        return (parsed && typeof parsed === "object" && !Array.isArray(parsed)) ? parsed : {};
+      } catch (e) {
+        return {};
+      }
+    }
+
+    function saveParticipantsCache() {
+      try { localStorage.setItem(PARTICIPANTS_CACHE_KEY, JSON.stringify(participants)); } catch (e) {}
+    }
 
     function loadConfig() {
       try {
@@ -366,7 +383,15 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
               if (rec.cardCode) nextMap[rec.cardCode] = rec;
             }
           }
+          for (const key in pendingCheckins) {
+            const pItem = pendingCheckins[key];
+            if (pItem && nextMap[pItem.code] && !nextMap[pItem.code].checkins[pItem.col]) {
+              nextMap[pItem.code].checkins[pItem.col] = pItem.time;
+              nextMap[pItem.code].extra[pItem.col] = pItem.time;
+            }
+          }
           participants = nextMap;
+          saveParticipantsCache();
           isDbLoaded = true;
           isLegacyScript = entries.length > 0 && !hasFull;
           connectionError = "";
@@ -423,8 +448,23 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       await stopCamera();
       const el = document.getElementById(readerId);
       if (!el || typeof Html5Qrcode === "undefined") return;
-      qrInstance = new Html5Qrcode(readerId);
-      const qrCfg = { fps: 15, qrbox: { width: 230, height: 230 }, aspectRatio: 1.0 };
+      const qrFormats = typeof Html5QrcodeSupportedFormats !== "undefined" ? [Html5QrcodeSupportedFormats.QR_CODE] : [0];
+      try {
+        qrInstance = new Html5Qrcode(readerId, {
+          verbose: false,
+          formatsToSupport: qrFormats,
+          experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+        });
+      } catch (e) {
+        qrInstance = new Html5Qrcode(readerId);
+      }
+      const qrCfg = {
+        fps: 20,
+        qrbox: (w, h) => {
+          const s = Math.max(140, Math.min(240, Math.floor(Math.min(w, h) * 0.78)));
+          return { width: s, height: s };
+        }
+      };
 
       const handleHit = (txt) => {
         const clean = String(txt || "").trim();
@@ -456,64 +496,95 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       }
     }
 
-    // --- CHECK-IN ACTION ---
-    async function performCheckIn(rawCode) {
+    // --- CHECK-IN ACTION (0ms INSTANT LOCAL DISPLAY + BACKGROUND SHEET SYNC) ---
+    function updateScanRecord(scanId, nextRec) {
+      if (latestScan && latestScan.id === scanId) latestScan = nextRec;
+      for (let i = 0; i < scanHistory.length; i++) {
+        if (scanHistory[i].id === scanId) {
+          scanHistory[i] = nextRec;
+          break;
+        }
+      }
+      renderStaffResultOnly();
+    }
+
+    function performCheckIn(rawCode) {
       if (!activeSession) return;
       const code = String(rawCode || "").trim().toUpperCase();
       if (!code) return;
-      const col = activeSession.columnName;
+      const sessionSnapshot = activeSession;
+      const col = sessionSnapshot.columnName;
       const nowStr = formatNowVN();
+      const scanId = Date.now() + "_" + Math.random();
 
       if (isDbLoaded) {
         const person = participants[code];
         if (!person) {
           playTone("ERROR");
-          latestScan = { status: "NOT_FOUND", message: 'Không tìm thấy mã số thẻ "' + code + '" trong danh sách.', sessionLabel: activeSession.label };
+          latestScan = { id: scanId, status: "NOT_FOUND", message: 'Không tìm thấy mã số thẻ "' + code + '" trong danh sách.', sessionLabel: sessionSnapshot.label };
           scanHistory.unshift(latestScan);
+          if (scanHistory.length > 15) scanHistory.pop();
           renderStaffResultOnly();
           return;
         }
         const prior = getCheckinTime(person, col);
         if (prior) {
           playTone("WARN");
-          latestScan = { status: "ALREADY_CHECKED", message: 'Cảnh báo: Thí sinh đã điểm danh mục "' + activeSession.label + '" trước đó!', checkTime: prior, participant: person, syncText: "Đã lưu Sheet", sessionLabel: activeSession.label };
+          latestScan = { id: scanId, status: "ALREADY_CHECKED", message: 'Cảnh báo: Đã điểm danh "' + sessionSnapshot.label + '" trước đó!', checkTime: prior, participant: person, syncText: "Đã lưu Sheet", sessionLabel: sessionSnapshot.label };
           scanHistory.unshift(latestScan);
+          if (scanHistory.length > 15) scanHistory.pop();
           renderStaffResultOnly();
           return;
         }
         person.checkins[col] = nowStr;
         person.extra[col] = nowStr;
+        saveParticipantsCache();
         playTone("SUCCESS");
-        latestScan = { status: "SUCCESS", message: "Điểm danh thành công!", checkTime: nowStr, participant: person, syncText: "Đang lưu Google Sheet...", sessionLabel: activeSession.label };
+        latestScan = { id: scanId, status: "SUCCESS", message: "Điểm danh thành công!", checkTime: nowStr, participant: person, syncText: "Đang lưu Sheet...", sessionLabel: sessionSnapshot.label };
         scanHistory.unshift(latestScan);
+        if (scanHistory.length > 15) scanHistory.pop();
         renderStaffResultOnly();
       }
 
-      try {
-        const res = await fetch(config.apiUrl, {
-          method: "POST",
-          redirect: "follow",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({ action: "checkin", code, column: col, checkTime: nowStr })
+      const pendingKey = code + "::" + col;
+      pendingCheckins[pendingKey] = { code, col, time: nowStr };
+
+      fetch(config.apiUrl, {
+        method: "POST",
+        redirect: "follow",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "checkin", code, column: col, checkTime: nowStr })
+      })
+        .then(res => res.json())
+        .then(data => {
+          delete pendingCheckins[pendingKey];
+          if (data.info) {
+            participants[code] = normalizeRecord(code, data.info);
+            saveParticipantsCache();
+          }
+          if (data.status === "SUCCESS") {
+            const rec = { id: scanId, status: "SUCCESS", message: "Điểm danh thành công!", checkTime: data.checkTime || nowStr, participant: participants[code], syncText: "Đã lưu Sheet", sessionLabel: sessionSnapshot.label };
+            if (isDbLoaded) updateScanRecord(scanId, rec);
+            else { playTone("SUCCESS"); latestScan = rec; scanHistory.unshift(rec); renderStaffResultOnly(); }
+          } else if (data.status === "ALREADY_CHECKED") {
+            playTone("WARN");
+            const rec = { id: scanId, status: "ALREADY_CHECKED", message: 'Cảnh báo: Đã điểm danh "' + sessionSnapshot.label + '" trước đó!', checkTime: data.checkTime, participant: participants[code], syncText: "Đã lưu Sheet", sessionLabel: sessionSnapshot.label };
+            if (isDbLoaded) updateScanRecord(scanId, rec);
+            else { latestScan = rec; scanHistory.unshift(rec); renderStaffResultOnly(); }
+          } else {
+            playTone("ERROR");
+            const rec = { id: scanId, status: "NOT_FOUND", message: data.message || 'Không tìm thấy mã thẻ "' + code + '".', sessionLabel: sessionSnapshot.label };
+            if (isDbLoaded) updateScanRecord(scanId, rec);
+            else { latestScan = rec; scanHistory.unshift(rec); renderStaffResultOnly(); }
+          }
+        })
+        .catch(() => {
+          delete pendingCheckins[pendingKey];
+          if (latestScan && latestScan.id === scanId) {
+            latestScan = Object.assign({}, latestScan, { syncText: "Lỗi đồng bộ Sheet" });
+            renderStaffResultOnly();
+          }
         });
-        const data = await res.json();
-        if (data.info) participants[code] = normalizeRecord(code, data.info);
-        if (data.status === "SUCCESS") {
-          latestScan = { status: "SUCCESS", message: "Điểm danh thành công!", checkTime: data.checkTime || nowStr, participant: participants[code], syncText: "Đã đồng bộ Google Sheet", sessionLabel: activeSession.label };
-        } else if (data.status === "ALREADY_CHECKED") {
-          playTone("WARN");
-          latestScan = { status: "ALREADY_CHECKED", message: 'Cảnh báo: Thí sinh đã điểm danh mục "' + activeSession.label + '" trước đó!', checkTime: data.checkTime, participant: participants[code], syncText: "Đã đồng bộ Google Sheet", sessionLabel: activeSession.label };
-        } else {
-          playTone("ERROR");
-          latestScan = { status: "NOT_FOUND", message: data.message || 'Không tìm thấy mã thẻ "' + code + '".', sessionLabel: activeSession.label };
-        }
-        renderStaffResultOnly();
-      } catch (err) {
-        if (latestScan) {
-          latestScan.syncText = "Lỗi đồng bộ Sheet";
-          renderStaffResultOnly();
-        }
-      }
     }
 
     function buildTimeline(p) {
@@ -541,7 +612,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
     // --- RENDERERS ---
     function renderStaffResultHtml() {
       if (!latestScan) {
-        return '<div class="bg-white border border-slate-200 rounded-2xl p-8 text-center"><h2 class="text-base font-semibold text-slate-900">Sẵn sàng quét thẻ thí sinh</h2><p class="text-sm text-slate-500 mt-1">Thông tin thí sinh và xác nhận thời gian điểm danh sẽ hiển thị ngay tại đây.</p></div>';
+        return '<div class="bg-white border border-slate-200 rounded-2xl p-6 text-center"><h2 class="text-sm sm:text-base font-semibold text-slate-900">Sẵn sàng quét thẻ thí sinh</h2><p class="text-xs sm:text-sm text-slate-500 mt-1">Thông tin thí sinh và xác nhận thời gian điểm danh sẽ hiển thị ngay tại đây.</p></div>';
       }
       const boxCls = latestScan.status === "SUCCESS"
         ? "bg-emerald-50 border-emerald-200"
@@ -557,40 +628,42 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       let details = "";
       if (p) {
         const topicItems = p.topics.length
-          ? p.topics.map((t, i) => '<li class="flex items-start gap-2 text-[15px] font-semibold text-slate-900"><span class="font-mono text-xs font-bold text-[#0B3D78] mt-1">0' + (i + 1) + '.</span><span>' + esc(t) + '</span></li>').join("")
-          : '<p class="text-sm text-slate-500 italic">Chưa gán thông tin đề tài</p>';
+          ? p.topics.map((t, i) => '<li class="flex items-start gap-1.5 text-[13px] sm:text-[15px] font-semibold text-slate-900 leading-snug"><span class="font-mono text-[11px] font-bold text-[#0B3D78] mt-0.5 shrink-0">0' + (i + 1) + '.</span><span>' + esc(t) + '</span></li>').join("")
+          : '<p class="text-xs text-slate-500 italic">Chưa gán thông tin đề tài</p>';
         const staffExtrasHtml = (config.staffExtraFields || []).filter(f => f.enabled).map(f => {
           const val = getFieldVal(p, f.columnName);
           if (!val && !f.emptyText) return "";
-          return '<div class="pt-2.5 border-t border-slate-100"><dt class="text-xs text-slate-500">' + esc(f.label) + '</dt><dd class="text-sm font-semibold mt-0.5 ' + (val ? "text-slate-900" : "text-slate-500") + '">' + esc(val || f.emptyText) + '</dd></div>';
+          const disp = val || f.emptyText;
+          const isWide = f.columnName === "Ghi chú" || disp.length > 28;
+          return '<div class="pt-2 border-t border-slate-100 min-w-0' + (isWide ? ' col-span-2' : '') + '"><dt class="text-[11px] text-slate-500">' + esc(f.label) + '</dt><dd class="text-[13px] sm:text-sm font-semibold leading-snug mt-0.5 ' + (val ? "text-slate-900" : "text-slate-500") + '">' + esc(disp) + '</dd></div>';
         }).join("");
         const fee = getFeeStatus(p);
         const feeHtml = fee
           ? (fee.paid
-              ? '<div class="rounded-xl bg-emerald-100/80 border border-emerald-300 px-4 py-3 flex items-center justify-between gap-3"><div class="text-sm sm:text-[15px] font-bold text-emerald-900">✓ ' + esc(fee.label) + '</div>' + (fee.tier ? '<span class="text-xs font-mono font-semibold text-emerald-800 shrink-0">Mức: ' + esc(fee.tier) + '</span>' : '') + '</div>'
-              : '<div class="rounded-xl bg-red-600 px-4 py-3.5 text-white shadow-sm text-sm sm:text-base font-bold">⚠ ' + esc(fee.label) + '</div>')
+              ? '<div class="rounded-xl bg-emerald-100/85 border border-emerald-300 px-3 py-2 flex items-center justify-between gap-2"><div class="text-xs sm:text-sm font-bold text-emerald-900 truncate">✓ ' + esc(fee.label) + '</div>' + (fee.tier ? '<span class="text-[11px] sm:text-xs font-mono font-semibold text-emerald-800 shrink-0">Mức: ' + esc(fee.tier) + '</span>' : '') + '</div>'
+              : '<div class="rounded-xl bg-red-600 px-3 py-2.5 text-white shadow-sm text-xs sm:text-sm font-bold">⚠ ' + esc(fee.label) + '</div>')
           : "";
         details =
-          '<div class="mt-5 space-y-4">' +
-            '<div class="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">' +
-              '<div><div class="text-xs text-slate-500">Họ và tên</div><div class="text-2xl font-bold text-slate-900">' + esc(p.name) + '</div></div>' +
-              '<div class="sm:text-right"><div class="text-xs text-slate-500">Mã số thẻ</div><div class="text-3xl font-mono font-bold text-red-600 tabular-nums">' + esc(p.cardCode) + '</div></div>' +
+          '<div class="mt-3 space-y-2.5 sm:space-y-3.5">' +
+            '<div class="flex items-baseline justify-between gap-3">' +
+              '<div class="min-w-0"><div class="text-[11px] text-slate-500">Họ và tên</div><div class="text-lg sm:text-2xl font-bold text-slate-900 leading-tight truncate">' + esc(p.name) + '</div></div>' +
+              '<div class="text-right shrink-0"><div class="text-[11px] text-slate-500">Mã thẻ</div><div class="text-xl sm:text-3xl font-mono font-bold text-red-600 tabular-nums leading-tight">' + esc(p.cardCode) + '</div></div>' +
             '</div>' +
             feeHtml +
-            '<div class="rounded-xl bg-white border border-sky-200 p-4">' +
-              '<div class="text-xs font-semibold text-[#0B3D78] mb-2">Danh sách đề tài dự thi (' + p.topics.length + ')</div>' +
-              '<ul class="space-y-2">' + topicItems + '</ul>' +
+            '<div class="rounded-xl bg-white border border-sky-200 px-3 py-2.5 sm:p-3.5">' +
+              '<div class="text-[11px] font-semibold text-[#0B3D78] mb-1">Đề tài dự thi (' + p.topics.length + ')</div>' +
+              '<ul class="space-y-1">' + topicItems + '</ul>' +
             '</div>' +
-            '<dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white border border-slate-200 rounded-xl p-4">' +
-              '<div><dt class="text-xs text-slate-500">Lĩnh vực chính</dt><dd class="text-sm font-semibold text-slate-900 mt-0.5">' + esc(p.field || "Chưa cập nhật") + '</dd></div>' +
-              '<div><dt class="text-xs text-slate-500">Vai trò</dt><dd class="text-sm font-semibold text-slate-900 mt-0.5">' + esc(p.role || "Chưa cập nhật") + '</dd></div>' +
-              '<div class="sm:col-span-2 pt-2.5 border-t border-slate-100"><dt class="text-xs text-slate-500">Đơn vị</dt><dd class="text-sm font-semibold text-slate-900 mt-0.5">' + esc(p.unit || "Chưa cập nhật") + '</dd></div>' +
+            '<dl class="grid grid-cols-2 gap-x-3 gap-y-2 bg-white border border-slate-200 rounded-xl p-3 sm:p-3.5">' +
+              '<div class="min-w-0"><dt class="text-[11px] text-slate-500">Lĩnh vực chính</dt><dd class="text-[13px] sm:text-sm font-semibold text-slate-900 leading-snug mt-0.5">' + esc(p.field || "Chưa cập nhật") + '</dd></div>' +
+              '<div class="min-w-0"><dt class="text-[11px] text-slate-500">Vai trò</dt><dd class="text-[13px] sm:text-sm font-semibold text-slate-900 leading-snug mt-0.5">' + esc(p.role || "Chưa cập nhật") + '</dd></div>' +
+              '<div class="col-span-2 pt-2 border-t border-slate-100"><dt class="text-[11px] text-slate-500">Đơn vị</dt><dd class="text-[13px] sm:text-sm font-semibold text-slate-900 leading-snug mt-0.5">' + esc(p.unit || "Chưa cập nhật") + '</dd></div>' +
               staffExtrasHtml +
             '</dl>' +
           '</div>';
       }
       const histHtml = scanHistory.length
-        ? '<div class="mt-6 bg-white border border-slate-200 rounded-2xl p-5"><h3 class="text-sm font-semibold text-slate-900 mb-3">Lượt quét gần đây (' + scanHistory.length + ')</h3><div class="divide-y divide-slate-100">' +
+        ? '<div class="mt-4 sm:mt-6 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5"><h3 class="text-sm font-semibold text-slate-900 mb-2.5">Lượt quét gần đây (' + scanHistory.length + ')</h3><div class="divide-y divide-slate-100">' +
           scanHistory.slice(0, 12).map(h =>
             '<div class="py-2 flex items-center justify-between gap-3 text-sm">' +
               '<div class="min-w-0"><span class="font-mono font-bold text-red-600 mr-2">' + esc(h.participant ? h.participant.cardCode : "—") + '</span><span class="font-medium text-slate-900">' + esc(h.participant ? h.participant.name : h.message) + '</span></div>' +
@@ -599,12 +672,13 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
           ).join("") + '</div></div>'
         : "";
 
-      return '<div class="rounded-2xl border p-5 sm:p-6 ' + boxCls + '">' +
-        '<div class="flex flex-wrap items-start justify-between gap-2 pb-4 border-b border-black/10">' +
-          '<div><h2 class="text-lg font-bold ' + titleCls + '">' + esc(latestScan.message) + '</h2>' +
-          (latestScan.checkTime ? '<div class="text-sm text-slate-700 mt-1 font-mono font-semibold tabular-nums">Thời gian: ' + esc(latestScan.checkTime) + '</div>' : '') +
+      return '<div class="rounded-2xl border p-3.5 sm:p-5 ' + boxCls + '">' +
+        '<div class="pb-2.5 border-b border-black/10">' +
+          '<h2 class="text-[15px] sm:text-base font-bold leading-snug ' + titleCls + '">' + esc(latestScan.message) + '</h2>' +
+          '<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 mt-1 text-xs text-slate-600 tabular-nums">' +
+            (latestScan.checkTime ? '<span class="font-mono font-semibold text-slate-800">' + esc(latestScan.checkTime) + '</span>' : '<span></span>') +
+            '<span class="text-[11px] font-medium text-slate-500">' + esc(latestScan.syncText || "") + '</span>' +
           '</div>' +
-          '<span class="text-xs font-medium text-slate-600">' + esc(latestScan.syncText || "") + '</span>' +
         '</div>' + details + '</div>' + histHtml;
     }
 
@@ -658,18 +732,18 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       const activeEligible = list.filter(p => isEligibleForSession(p, activeSession.columnName));
       const checked = activeEligible.filter(p => getCheckinTime(p, activeSession.columnName)).length;
       root.innerHTML =
-        '<div class="max-w-7xl mx-auto px-4 sm:px-6 py-5">' +
-          '<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-200">' +
-            '<div><div class="text-xs text-slate-500">Đang điểm danh · ' + esc(activeSession.group) + ' · <span id="staffCheckedCount" class="font-semibold text-slate-700 tabular-nums">' + checked + ' / ' + activeEligible.length + ' đã quét</span></div>' +
-            '<h1 class="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5">' + esc(activeSession.label) + '</h1></div>' +
-            '<button type="button" onclick="clearSession()" class="px-4 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800">← Đổi mục điểm danh</button>' +
+        '<div class="max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-5">' +
+          '<div class="flex items-center justify-between gap-2 pb-3 mb-3.5 sm:pb-4 sm:mb-5 border-b border-slate-200">' +
+            '<div class="min-w-0"><div class="text-[11px] sm:text-xs text-slate-500 truncate">' + esc(activeSession.group) + ' · <span id="staffCheckedCount" class="font-semibold text-slate-700 tabular-nums">' + checked + ' / ' + activeEligible.length + ' đã quét</span></div>' +
+            '<h1 class="text-base sm:text-2xl font-bold text-slate-900 mt-0.5 truncate">' + esc(activeSession.label) + '</h1></div>' +
+            '<button type="button" onclick="clearSession()" class="px-3 sm:px-4 py-2 min-h-[40px] sm:min-h-[44px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-800 whitespace-nowrap shrink-0">← Đổi mục</button>' +
           '</div>' +
-          '<div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">' +
-            '<div class="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4">' +
-              '<div id="staffReader" class="qr-box rounded-xl overflow-hidden bg-slate-950 aspect-square max-h-[360px] mx-auto w-full"></div>' +
-              '<form onsubmit="event.preventDefault(); const i=document.getElementById(\\'staffManual\\'); if(i.value.trim()){ performCheckIn(i.value.trim()); i.value=\\'\\'; }" class="mt-4 pt-4 border-t border-slate-100 flex gap-2">' +
-                '<input id="staffManual" type="text" placeholder="Nhập mã thẻ (VD: E28001)..." class="flex-1 px-3.5 py-2.5 min-h-[44px] text-sm font-mono font-semibold uppercase border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:border-[#0B3D78]" />' +
-                '<button type="submit" class="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0B3D78] text-white text-sm font-semibold">Điểm danh</button>' +
+          '<div class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">' +
+            '<div class="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-3 sm:p-4">' +
+              '<div id="staffReader" class="qr-box rounded-xl overflow-hidden bg-slate-950 aspect-[4/3] sm:aspect-square max-h-[220px] sm:max-h-[340px] mx-auto w-full"></div>' +
+              '<form onsubmit="event.preventDefault(); const i=document.getElementById(\\'staffManual\\'); if(i.value.trim()){ performCheckIn(i.value.trim()); i.value=\\'\\'; }" class="mt-3 pt-3 border-t border-slate-100 flex gap-2">' +
+                '<input id="staffManual" type="text" placeholder="Nhập mã thẻ (VD: E28001)..." class="flex-1 px-3 py-2 min-h-[42px] text-sm font-mono font-semibold uppercase border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:border-[#0B3D78]" />' +
+                '<button type="submit" class="px-4 py-2 min-h-[42px] rounded-xl bg-[#0B3D78] text-white text-sm font-semibold shrink-0">Điểm danh</button>' +
               '</form>' +
             '</div>' +
             '<div id="staffResultSlot" class="lg:col-span-7">' + renderStaffResultHtml() + '</div>' +
