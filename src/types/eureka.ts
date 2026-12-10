@@ -1,4 +1,4 @@
-export type PortalRoute = 'diem-danh' | 'thi-sinh' | 'quan-tri';
+export type PortalRoute = 'diem-danh' | 'thi-sinh' | 'lanh-dao' | 'quan-tri';
 
 export interface CheckInSessionConfig {
   id: string;

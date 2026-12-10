@@ -52,6 +52,7 @@ interface AdminDashboardViewProps {
     shouldCheckIn: boolean
   ) => Promise<void>;
   onAdminLogout?: () => void;
+  readOnly?: boolean;
 }
 
 type AdminTab = 'stats' | 'config' | 'deploy';
@@ -68,8 +69,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onRefreshData,
   onManualToggleCheckIn,
   onAdminLogout,
+  readOnly = false,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('stats');
+  const effectiveTab: AdminTab = readOnly ? 'stats' : activeTab;
 
   // --- STATS TAB STATE ---
   const [selectedSessionCol, setSelectedSessionCol] = useState<string>(
@@ -423,6 +426,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       : '';
   const staffLink = `${baseUrl}#/${ROUTE_PATHS['diem-danh']}`;
   const contestantLink = `${baseUrl}#/${ROUTE_PATHS['thi-sinh']}`;
+  const leaderLink = `${baseUrl}#/${ROUTE_PATHS['lanh-dao']}`;
   const adminLink = `${baseUrl}#/${ROUTE_PATHS['quan-tri']}`;
 
   return (
@@ -431,74 +435,80 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 mb-6 border-b border-slate-200">
         <div>
           <p className="text-xs font-medium text-slate-500">
-            Ban Tổ chức · Quản trị hệ thống VCK Euréka 28 (2026)
+            {readOnly
+              ? 'Ban Lãnh đạo · Theo dõi tiến độ VCK Euréka 28 (2026)'
+              : 'Ban Tổ chức · Quản trị hệ thống VCK Euréka 28 (2026)'}
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight mt-1">
-            Bảng điều khiển & Cấu hình điểm danh
+            {readOnly
+              ? 'Bảng theo dõi & Thống kê điểm danh'
+              : 'Bảng điều khiển & Cấu hình điểm danh'}
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto max-w-full">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto max-w-full">
-            <button
-              type="button"
-              onClick={() => setActiveTab('stats')}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'stats'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <BarChart3 className="w-4 h-4" />
-              Thống kê & Xuất DS
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDraftConfig(config);
-                setActiveTab('config');
-              }}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'config'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Settings2 className="w-4 h-4" />
-              Cấu hình hiển thị
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setApiUrlDraft(config.apiUrl);
-                setActiveTab('deploy');
-              }}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'deploy'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Code2 className="w-4 h-4" />
-              Kết nối & Apps Script
-            </button>
+        {!readOnly && (
+          <div className="flex flex-wrap items-center gap-2 self-start md:self-auto max-w-full">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto max-w-full">
+              <button
+                type="button"
+                onClick={() => setActiveTab('stats')}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  effectiveTab === 'stats'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BarChart3 className="w-4 h-4" />
+                Thống kê & Xuất DS
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftConfig(config);
+                  setActiveTab('config');
+                }}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  effectiveTab === 'config'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Settings2 className="w-4 h-4" />
+                Cấu hình hiển thị
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setApiUrlDraft(config.apiUrl);
+                  setActiveTab('deploy');
+                }}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  effectiveTab === 'deploy'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Code2 className="w-4 h-4" />
+                Kết nối & Apps Script
+              </button>
+            </div>
+            {onAdminLogout && (
+              <button
+                type="button"
+                onClick={onAdminLogout}
+                title="Đăng xuất phiên quản trị"
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 hover:text-red-700 text-slate-600 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Đăng xuất
+              </button>
+            )}
           </div>
-          {onAdminLogout && (
-            <button
-              type="button"
-              onClick={onAdminLogout}
-              title="Đăng xuất phiên quản trị"
-              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 hover:text-red-700 text-slate-600 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Đăng xuất
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
-      {/* Connection / Legacy Script Advisory Banner */}
-      {(connectionError || isLegacyScript || isDemoMode) && (
+      {/* Connection / Legacy Script Advisory Banner (Admin only, or minimal error on readOnly) */}
+      {!readOnly && (connectionError || isLegacyScript || isDemoMode) && (
         <div className="mb-6 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-amber-950">
           <div>
             {isDemoMode ? (
@@ -543,10 +553,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
       )}
 
+      {readOnly && connectionError && (
+        <div className="mb-6 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-950">
+          <strong>Chưa thể tải dữ liệu mới nhất:</strong> {connectionError}.
+        </div>
+      )}
+
       {/* ================================================================= */}
       {/* TAB 1: ANALYTICS & EXPORT                                         */}
       {/* ================================================================= */}
-      {activeTab === 'stats' && (
+      {effectiveTab === 'stats' && (
         <div className="space-y-6">
           {/* 4-Column KPI Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -770,13 +786,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     <th className="py-3 px-4">Lĩnh vực & Đề tài</th>
                     <th className="py-3 px-4 whitespace-nowrap">Khu vực</th>
                     <th className="py-3 px-4 whitespace-nowrap">Trạng thái / Thời gian</th>
-                    <th className="py-3 px-4 text-right whitespace-nowrap">Thao tác</th>
+                    {!readOnly && (
+                      <th className="py-3 px-4 text-right whitespace-nowrap">Thao tác</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {filteredRows.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-10 text-center text-sm text-slate-500">
+                      <td colSpan={readOnly ? 5 : 6} className="py-10 text-center text-sm text-slate-500">
                         Không có thí sinh nào phù hợp bộ lọc hiện tại.
                       </td>
                     </tr>
@@ -823,29 +841,31 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                               </span>
                             )}
                           </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            {ts ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void onManualToggleCheckIn(p.cardCode, selectedSessionCol, false)
-                                }
-                                className="text-xs font-medium text-slate-500 hover:text-red-700 px-2.5 py-1.5 rounded-md hover:bg-red-50 transition-colors cursor-pointer"
-                              >
-                                Hủy
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void onManualToggleCheckIn(p.cardCode, selectedSessionCol, true)
-                                }
-                                className="text-xs font-semibold text-[#0B3D78] hover:text-white hover:bg-[#0B3D78] px-2.5 py-1.5 rounded-md border border-[#0B3D78]/30 transition-colors cursor-pointer"
-                              >
-                                Điểm danh tay
-                              </button>
-                            )}
-                          </td>
+                          {!readOnly && (
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              {ts ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void onManualToggleCheckIn(p.cardCode, selectedSessionCol, false)
+                                  }
+                                  className="text-xs font-medium text-slate-500 hover:text-red-700 px-2.5 py-1.5 rounded-md hover:bg-red-50 transition-colors cursor-pointer"
+                                >
+                                  Hủy
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void onManualToggleCheckIn(p.cardCode, selectedSessionCol, true)
+                                  }
+                                  className="text-xs font-semibold text-[#0B3D78] hover:text-white hover:bg-[#0B3D78] px-2.5 py-1.5 rounded-md border border-[#0B3D78]/30 transition-colors cursor-pointer"
+                                >
+                                  Điểm danh tay
+                                </button>
+                              )}
+                            </td>
+                          )}
                         </tr>
                       );
                     })
@@ -866,7 +886,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       {/* ================================================================= */}
       {/* TAB 2: CONFIGURATION (SESSIONS, CONTESTANT DISPLAY, TIMELINES)    */}
       {/* ================================================================= */}
-      {activeTab === 'config' && (
+      {!readOnly && effectiveTab === 'config' && (
         <div className="space-y-6">
           {/* Sticky Save Action Bar */}
           <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
@@ -1284,7 +1304,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       {/* ================================================================= */}
       {/* TAB 3: GOOGLE SHEET CONNECTION, SHARE LINKS & APPS SCRIPT CODE.GS */}
       {/* ================================================================= */}
-      {activeTab === 'deploy' && (
+      {!readOnly && effectiveTab === 'deploy' && (
         <div className="space-y-6">
           {/* One-Click Standalone GitHub Pages Export */}
           <section className="bg-sky-50/75 border border-sky-200 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1294,9 +1314,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </h2>
               <p className="text-xs text-slate-700 mt-1 leading-relaxed">
                 Không cần cài Node.js hay tải toàn bộ mã nguồn dự án. File <code>index.html</code>{' '}
-                này chứa sẵn toàn bộ 3 giao diện (Điểm danh 13 mục, Thí sinh Tỉnh/HCM, Quản trị xuất
-                CSV) cùng URL Google Apps Script và cấu hình hiện tại của bạn. Chỉ cần upload hoặc
-                dán file này vào GitHub repository là chạy ngay.
+                này chứa sẵn toàn bộ 4 giao diện (Điểm danh 13 mục, Thí sinh Tỉnh/HCM, Lãnh đạo
+                theo dõi, Quản trị xuất CSV) cùng URL Google Apps Script và cấu hình hiện tại của
+                bạn. Chỉ cần upload hoặc dán file này vào GitHub repository là chạy ngay.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1420,6 +1440,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     key: 'staff',
                     title: 'Link dành riêng cho Cán bộ điểm danh',
                     url: staffLink,
+                  },
+                  {
+                    key: 'leader',
+                    title: 'Link theo dõi dành riêng cho Lãnh đạo (chỉ xem thống kê)',
+                    url: leaderLink,
                   },
                   {
                     key: 'admin',

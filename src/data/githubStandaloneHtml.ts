@@ -37,6 +37,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       <nav id="desktopNav" class="hidden sm:flex items-center gap-6 h-full text-sm font-medium" style="display:none">
         <a href="#/${ROUTE_PATHS['diem-danh']}" data-nav="diem-danh" class="nav-link h-full inline-flex items-center border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Điểm danh</a>
         <a href="#/${ROUTE_PATHS['thi-sinh']}" data-nav="thi-sinh" class="nav-link h-full inline-flex items-center border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Thí sinh</a>
+        <a href="#/${ROUTE_PATHS['lanh-dao']}" data-nav="lanh-dao" class="nav-link h-full inline-flex items-center border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Lãnh đạo</a>
         <a href="#/${ROUTE_PATHS['quan-tri']}" data-nav="quan-tri" class="nav-link h-full inline-flex items-center border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Quản trị</a>
       </nav>
       <button type="button" id="btnSyncTop" onclick="syncDatabase(false)" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0B3D78] hover:bg-[#082D5A] text-white text-xs font-semibold whitespace-nowrap shrink-0" style="display:none">
@@ -49,9 +50,10 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
   <main id="appRoot" class="flex-1 pb-20 sm:pb-8"></main>
 
   <!-- MOBILE BOTTOM NAV -->
-  <nav id="mobileNav" class="sm:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-3 text-xs font-semibold" style="display:none">
+  <nav id="mobileNav" class="sm:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-4 text-xs font-semibold" style="display:none">
     <a href="#/${ROUTE_PATHS['diem-danh']}" data-nav="diem-danh" class="nav-link-m flex items-center justify-center text-slate-500">Điểm danh</a>
     <a href="#/${ROUTE_PATHS['thi-sinh']}" data-nav="thi-sinh" class="nav-link-m flex items-center justify-center text-slate-500">Thí sinh</a>
+    <a href="#/${ROUTE_PATHS['lanh-dao']}" data-nav="lanh-dao" class="nav-link-m flex items-center justify-center text-slate-500">Lãnh đạo</a>
     <a href="#/${ROUTE_PATHS['quan-tri']}" data-nav="quan-tri" class="nav-link-m flex items-center justify-center text-slate-500">Quản trị</a>
   </nav>
 
@@ -64,6 +66,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
     const ADMIN_PASS_HASH = "${ADMIN_PASSWORD_SHA256}";
     const ROUTE_STAFF = "${ROUTE_PATHS['diem-danh']}";
     const ROUTE_CONTESTANT = "${ROUTE_PATHS['thi-sinh']}";
+    const ROUTE_LEADER = "${ROUTE_PATHS['lanh-dao']}";
     const ROUTE_ADMIN = "${ROUTE_PATHS['quan-tri']}";
 
     let config = loadConfig();
@@ -436,12 +439,13 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
 
     function refreshUiAfterSilentSync() {
       if (routeKind !== "valid") return;
-      if (currentRoute === "quan-tri" && isAdminAuthed) {
-        if (adminTab !== "stats") return;
+      if (currentRoute === "lanh-dao" || (currentRoute === "quan-tri" && isAdminAuthed)) {
+        const readOnly = currentRoute === "lanh-dao";
+        if (!readOnly && adminTab !== "stats") return;
         const activeTag = document.activeElement && document.activeElement.tagName;
         if (activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT") return;
         const prevScrollY = window.scrollY;
-        renderAdminView();
+        renderAdminView(readOnly);
         window.scrollTo(0, prevScrollY);
         return;
       }
@@ -541,7 +545,6 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
           '<p class="text-xs text-slate-300 mt-1 max-w-xs mx-auto leading-relaxed">' + esc(errMsg || "") + '</p>' +
           '<div class="mt-3 flex flex-wrap items-center justify-center gap-2">' +
             '<button type="button" onclick="restartActiveCam(\\'' + readerId + '\\')" class="px-3.5 py-2 rounded-lg bg-[#0B3D78] text-white text-xs font-semibold">Thử lại</button>' +
-            '<button type="button" onclick="triggerPhotoQr(\\'' + readerId + '\\')" class="px-3.5 py-2 rounded-lg bg-white text-slate-900 text-xs font-semibold">Chụp QR</button>' +
           '</div></div>';
       }
     }
@@ -577,9 +580,12 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
 
     window.toggleCamPicker = function(readerId) {
       const wrap = document.getElementById(readerId + "_select_wrap");
+      const btn = document.getElementById(readerId + "_switch_btn");
       if (!wrap) return;
       populateCameraSelect(readerId);
-      wrap.style.display = wrap.style.display === "none" ? "block" : "none";
+      const willOpen = wrap.style.display === "none";
+      wrap.style.display = willOpen ? "block" : "none";
+      if (btn) btn.textContent = willOpen ? "Ẩn camera" : "Chọn camera";
     };
 
     window.switchCamById = function(readerId, camId) {
@@ -591,64 +597,6 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
     window.restartActiveCam = function(readerId) {
       if (!activeOnDetected) return;
       startCamera(readerId, activeOnDetected, currentCameraId);
-    };
-
-    window.triggerPhotoQr = function(readerId) {
-      const inp = document.getElementById(readerId + "_file");
-      if (inp) inp.click();
-    };
-
-    window.handlePhotoQrInput = async function(readerId, inputEl) {
-      const file = inputEl.files && inputEl.files[0];
-      inputEl.value = "";
-      if (!file) return;
-      setCamStatusMsg(readerId, "Đang đọc mã QR từ ảnh...", false);
-      const url = URL.createObjectURL(file);
-      try {
-        const img = await new Promise((resolve, reject) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = () => reject(new Error("img"));
-          el.src = url;
-        });
-        const natW = img.naturalWidth || img.width;
-        const natH = img.naturalHeight || img.height;
-        const c = document.createElement("canvas");
-        const ctx = c.getContext("2d", { willReadFrequently: true });
-        const det = getNativeDetector();
-        const passes = [{ maxDim: 1200, ratio: 1 }, { maxDim: 720, ratio: 1 }, { maxDim: 1000, ratio: 0.7 }];
-        let decoded = null;
-        for (const p of passes) {
-          const sw = Math.round(natW * p.ratio);
-          const sh = Math.round(natH * p.ratio);
-          const sx = Math.round((natW - sw) / 2);
-          const sy = Math.round((natH - sh) / 2);
-          const scale = Math.min(1, p.maxDim / Math.max(sw, sh));
-          const dw = Math.max(1, Math.round(sw * scale));
-          const dh = Math.max(1, Math.round(sh * scale));
-          c.width = dw;
-          c.height = dh;
-          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
-          if (det) {
-            try {
-              const hits = await det.detect(c);
-              if (hits && hits[0] && hits[0].rawValue) decoded = String(hits[0].rawValue).trim();
-            } catch (e) {}
-          }
-          if (!decoded) decoded = decodeCanvasJsQR(ctx, dw, dh);
-          if (decoded) break;
-        }
-        if (decoded && activeOnDetected) {
-          setCamStatusMsg(readerId, "", false);
-          activeOnDetected(decoded);
-        } else {
-          setCamStatusMsg(readerId, "Không nhận diện được mã QR trong ảnh. Hãy chụp gần và rõ nét hơn.", true);
-        }
-      } catch (e) {
-        setCamStatusMsg(readerId, "Không đọc được ảnh vừa chụp. Vui lòng thử lại.", true);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
     };
 
     function runScanLoop(readerId, onDetected, token) {
@@ -734,8 +682,8 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
           readerId,
           "error",
           ios
-            ? 'Trình duyệt trên iPhone không hỗ trợ camera trực tiếp. Hãy mở link bằng Safari hoặc bấm nút "Chụp QR".'
-            : 'Trình duyệt chưa hỗ trợ camera trực tiếp (cần HTTPS). Hãy bấm "Chụp QR" hoặc nhập mã thẻ.'
+            ? 'Trình duyệt trên iPhone không hỗ trợ camera trực tiếp. Hãy mở link bằng Safari hoặc nhập mã thẻ bên dưới.'
+            : 'Trình duyệt chưa hỗ trợ camera trực tiếp (cần HTTPS). Hãy nhập mã thẻ bên dưới.'
         );
         return;
       }
@@ -778,8 +726,8 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
           readerId,
           "error",
           (errName === "NotAllowedError" || /NotAllowedError|Permission/i.test(msg))
-            ? (ios ? 'iPhone chưa cấp quyền Camera. Vào Cài đặt → Safari → Camera → Cho phép, hoặc dùng nút "Chụp QR".' : 'Bạn chưa cấp quyền Camera. Hãy cho phép rồi bấm Thử lại.')
-            : (ios ? 'Không mở được camera trực tiếp trên iPhone (nếu mở trong Zalo/Messenger, hãy mở bằng Safari hoặc dùng nút "Chụp QR").' : 'Không khởi động được camera. Hãy bấm "Chụp QR" hoặc nhập mã thẻ.')
+            ? (ios ? 'iPhone chưa cấp quyền Camera. Vào Cài đặt → Safari → Camera → Cho phép, hoặc nhập mã thẻ bên dưới.' : 'Bạn chưa cấp quyền Camera. Hãy cho phép rồi bấm Thử lại.')
+            : (ios ? 'Không mở được camera trực tiếp trên iPhone (nếu mở trong Zalo/Messenger, hãy mở bằng Safari hoặc nhập mã thẻ bên dưới).' : 'Không khởi động được camera. Bạn có thể nhập mã thẻ bên dưới.')
         );
         return;
       }
@@ -836,12 +784,10 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
           '<div id="' + readerId + '_overlay" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/85 text-white"></div>' +
         '</div>' +
         '<div id="' + readerId + '_status" style="display:none"></div>' +
-        '<input id="' + readerId + '_file" type="file" accept="image/*" capture="environment" onchange="handlePhotoQrInput(\\'' + readerId + '\\', this)" style="display:none" />' +
         '<div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">' +
           '<span class="flex-1 min-w-[120px]">' + esc(helperText) + '</span>' +
           '<div class="flex items-center gap-1.5 shrink-0">' +
-            '<button type="button" onclick="triggerPhotoQr(\\'' + readerId + '\\')" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:text-[#0B3D78] font-medium">Chụp QR</button>' +
-            '<button id="' + readerId + '_switch_btn" type="button" style="display:none" onclick="toggleCamPicker(\\'' + readerId + '\\')" class="px-2 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-[#0B3D78] font-medium">Đổi cam</button>' +
+            '<button id="' + readerId + '_switch_btn" type="button" style="display:none" onclick="toggleCamPicker(\\'' + readerId + '\\')" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:text-[#0B3D78] font-medium">Chọn camera</button>' +
             '<button type="button" onclick="restartActiveCam(\\'' + readerId + '\\')" class="px-2 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 font-medium" title="Bật lại camera">↻</button>' +
           '</div>' +
         '</div>' +
@@ -1295,14 +1241,19 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       a.click();
     }
 
-    function renderAdminView() {
+    function renderAdminView(readOnly) {
+      const isReadOnly = Boolean(readOnly);
       stopCamera();
       const root = document.getElementById("appRoot");
       const list = Object.values(participants);
       const q = norm(adminSearch);
       const fieldMap = new Map();
       const countUp = s => Array.from(s).filter(ch => ch !== ch.toLocaleLowerCase("vi")).length;
+      let hcmCount = 0;
+      let tinhCount = 0;
       list.forEach(p => {
+        if (isHCM(p.region)) hcmCount += 1;
+        else tinhCount += 1;
         const cleaned = String(p.field || "").replace(/\\s+/g, " ").trim();
         if (!cleaned) return;
         const k = fieldKey(cleaned);
@@ -1326,22 +1277,58 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       });
 
       const base = window.location.origin + window.location.pathname;
-      const tabBtn = (id, label) => '<button type="button" onclick="adminTab=\\'' + id + '\\'; renderAdminView();" class="px-3.5 py-2 text-sm font-semibold rounded-lg ' + (adminTab === id ? "bg-white text-slate-900 shadow-sm" : "text-slate-600") + '">' + label + '</button>';
+      const effectiveTab = isReadOnly ? "stats" : adminTab;
+      const rerenderCall = isReadOnly ? "renderAdminView(true)" : "renderAdminView(false)";
+      const tabBtn = (id, label) => '<button type="button" onclick="adminTab=\\'' + id + '\\'; renderAdminView(false);" class="px-3.5 py-2 text-sm font-semibold rounded-lg ' + (effectiveTab === id ? "bg-white text-slate-900 shadow-sm" : "text-slate-600") + '">' + label + '</button>';
 
       let body = "";
-      if (adminTab === "stats") {
+      if (effectiveTab === "stats") {
+        let activeSessionLabel = adminSessionCol;
+        let activeEligibleCnt = 0;
+        let activeCheckedCnt = 0;
         const cards = config.sessions.map(s => {
           const eligible = list.filter(p => isEligibleForSession(p, s.columnName));
           const c = eligible.filter(p => getCheckinTime(p, s.columnName)).length;
           const pct = eligible.length ? Math.round((c / eligible.length) * 100) : 0;
           const active = s.columnName === adminSessionCol;
+          if (active) {
+            activeSessionLabel = s.label;
+            activeEligibleCnt = eligible.length;
+            activeCheckedCnt = c;
+          }
           const rule = getEligibilityRule(s.columnName);
-          return '<button type="button" onclick="adminSessionCol=\\'' + esc(s.columnName) + '\\'; renderAdminView();" class="text-left p-3 rounded-xl border ' + (active ? "border-[#0B3D78] bg-sky-50" : "border-slate-200 bg-white") + '">' +
+          return '<button type="button" onclick="adminSessionCol=\\'' + esc(s.columnName) + '\\'; ' + rerenderCall + ';" class="text-left p-3 rounded-xl border ' + (active ? "border-[#0B3D78] bg-sky-50" : "border-slate-200 bg-white") + '">' +
             '<div class="flex justify-between text-sm font-semibold"><span>' + esc(s.label) + '</span><span class="font-mono tabular-nums">' + c + '/' + eligible.length + '</span></div>' +
             (rule ? '<div class="text-[11px] text-slate-500 mt-0.5 truncate">' + esc(rule) + '</div>' : '') +
             '<div class="mt-2 w-full h-1.5 bg-slate-100 rounded-full overflow-hidden"><div class="h-full ' + (active ? "bg-[#0B3D78]" : "bg-emerald-600") + '" style="width:' + pct + '%"></div></div>' +
           '</button>';
         }).join("");
+
+        const activeUncheckedCnt = Math.max(0, activeEligibleCnt - activeCheckedCnt);
+        const activePct = activeEligibleCnt ? Math.round((activeCheckedCnt / activeEligibleCnt) * 100) : 0;
+        const kpiStrip =
+          '<div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">' +
+            '<div class="bg-white border border-slate-200 rounded-xl p-4">' +
+              '<div class="text-xs font-medium text-slate-500">Tổng số thí sinh / đại biểu</div>' +
+              '<div class="text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums mt-1">' + list.length.toLocaleString("vi-VN") + '</div>' +
+              '<div class="text-xs text-slate-500 mt-1 tabular-nums">Tỉnh: ' + tinhCount + ' · HCM: ' + hcmCount + '</div>' +
+            '</div>' +
+            '<div class="bg-white border border-slate-200 rounded-xl p-4">' +
+              '<div class="text-xs font-medium text-slate-500">Mục đang theo dõi</div>' +
+              '<div class="text-base font-bold text-[#0B3D78] mt-1.5 leading-snug">' + esc(activeSessionLabel) + '</div>' +
+              '<div class="text-xs text-slate-500 mt-1 tabular-nums">Diện thống kê: ' + activeEligibleCnt.toLocaleString("vi-VN") + ' người</div>' +
+            '</div>' +
+            '<div class="bg-white border border-slate-200 rounded-xl p-4">' +
+              '<div class="text-xs font-medium text-slate-500">Đã điểm danh mục này</div>' +
+              '<div class="text-2xl sm:text-3xl font-bold text-emerald-700 tabular-nums mt-1">' + activeCheckedCnt.toLocaleString("vi-VN") + '</div>' +
+              '<div class="text-xs text-slate-500 mt-1 tabular-nums">Đạt ' + activePct + '% trên ' + activeEligibleCnt.toLocaleString("vi-VN") + ' người</div>' +
+            '</div>' +
+            '<div class="bg-white border border-slate-200 rounded-xl p-4">' +
+              '<div class="text-xs font-medium text-slate-500">Chưa điểm danh mục này</div>' +
+              '<div class="text-2xl sm:text-3xl font-bold text-red-600 tabular-nums mt-1">' + activeUncheckedCnt.toLocaleString("vi-VN") + '</div>' +
+              '<div class="text-xs text-slate-500 mt-1">Sẵn sàng xuất danh sách rà soát</div>' +
+            '</div>' +
+          '</div>';
 
         const rowsHtml = filtered.slice(0, 200).map(p => {
           const ts = getCheckinTime(p, adminSessionCol);
@@ -1355,10 +1342,11 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
 
         const activeRule = getEligibilityRule(adminSessionCol);
         body =
+          kpiStrip +
           '<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 mb-6">' + cards + '</div>' +
           '<div class="bg-white border border-slate-200 rounded-2xl overflow-hidden">' +
             '<div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">' +
-              '<div><div class="font-bold text-slate-900">Chi tiết: ' + esc(adminSessionCol) + ' (' + filtered.length + ' thí sinh)</div>' +
+              '<div><div class="font-bold text-slate-900">Chi tiết: ' + esc(activeSessionLabel) + ' (' + filtered.length + ' thí sinh)</div>' +
               (activeRule ? '<div class="text-xs text-slate-500 mt-0.5">' + esc(activeRule) + '</div>' : '') + '</div>' +
               '<div class="flex flex-wrap gap-2">' +
                 '<button type="button" onclick="exportAdminCsv(\\'unchecked\\')" class="px-3 py-2 rounded-lg bg-red-600 text-white text-xs font-semibold">Xuất chưa điểm danh (.csv)</button>' +
@@ -1367,26 +1355,26 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
               '</div>' +
             '</div>' +
             '<div class="p-4 border-b border-slate-100 flex flex-wrap gap-2">' +
-              '<select onchange="adminStatusFilter=this.value; renderAdminView();" class="px-3 py-2 text-xs border border-slate-200 rounded-lg">' +
+              '<select onchange="adminStatusFilter=this.value; ' + rerenderCall + ';" class="px-3 py-2 text-xs border border-slate-200 rounded-lg">' +
                 '<option value="unchecked"' + (adminStatusFilter==="unchecked"?" selected":"") + '>Chưa điểm danh</option>' +
                 '<option value="checked"' + (adminStatusFilter==="checked"?" selected":"") + '>Đã điểm danh</option>' +
                 '<option value="all"' + (adminStatusFilter==="all"?" selected":"") + '>Tất cả trạng thái</option>' +
               '</select>' +
-              '<select onchange="adminRegionFilter=this.value; renderAdminView();" class="px-3 py-2 text-xs border border-slate-200 rounded-lg">' +
+              '<select onchange="adminRegionFilter=this.value; ' + rerenderCall + ';" class="px-3 py-2 text-xs border border-slate-200 rounded-lg">' +
                 '<option value="all"' + (adminRegionFilter==="all"?" selected":"") + '>Tất cả khu vực</option>' +
                 '<option value="tinh"' + (adminRegionFilter==="tinh"?" selected":"") + '>Khu vực Tỉnh</option>' +
                 '<option value="hcm"' + (adminRegionFilter==="hcm"?" selected":"") + '>Khu vực TP.HCM</option>' +
               '</select>' +
-              '<select onchange="adminFieldFilter=this.value; renderAdminView();" class="px-3 py-2 text-xs border border-slate-200 rounded-lg max-w-[200px]">' +
+              '<select onchange="adminFieldFilter=this.value; ' + rerenderCall + ';" class="px-3 py-2 text-xs border border-slate-200 rounded-lg max-w-[200px]">' +
                 '<option value="all"' + (adminFieldFilter==="all"?" selected":"") + '>Tất cả lĩnh vực (' + uniqueFields.length + ')</option>' +
                 uniqueFields.map(f => '<option value="' + esc(f.key) + '"' + (adminFieldFilter===f.key?" selected":"") + '>' + esc(f.label) + '</option>').join("") +
               '</select>' +
-              '<input type="text" value="' + esc(adminSearch) + '" oninput="adminSearch=this.value; renderAdminView();" placeholder="Tìm mã thẻ, họ tên, đơn vị..." class="flex-1 min-w-[200px] px-3 py-2 text-xs border border-slate-200 rounded-lg" />' +
+              '<input type="text" value="' + esc(adminSearch) + '" oninput="adminSearch=this.value; ' + rerenderCall + ';" placeholder="Tìm mã thẻ, họ tên, đơn vị..." class="flex-1 min-w-[200px] px-3 py-2 text-xs border border-slate-200 rounded-lg" />' +
             '</div>' +
             '<div class="overflow-x-auto"><table class="w-full text-left"><thead><tr class="bg-slate-50 border-b border-slate-200 text-xs text-slate-600"><th class="py-2.5 px-4">Mã thẻ</th><th class="py-2.5 px-4">Họ tên / Đơn vị</th><th class="py-2.5 px-4">Khu vực</th><th class="py-2.5 px-4">Trạng thái</th></tr></thead><tbody>' +
             (rowsHtml || '<tr><td colspan="4" class="py-8 text-center text-sm text-slate-500">Không có dữ liệu phù hợp.</td></tr>') +
             '</tbody></table></div></div>';
-      } else if (adminTab === "config") {
+      } else if (effectiveTab === "config") {
         const sList = config.sessions.map((s, idx) =>
           '<label class="flex items-center gap-2.5 py-2 border-b border-slate-100 text-sm"><input type="checkbox" ' + (s.enabled ? "checked" : "") + ' onchange="config.sessions[' + idx + '].enabled=this.checked; saveConfigLocal();" class="w-4 h-4 accent-[#0B3D78]" /><span>' + esc(s.label) + '</span></label>'
         ).join("");
@@ -1415,6 +1403,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
               '<h2 class="font-bold text-slate-900">Đường link phân quyền chính xác (sai 1 ký tự sẽ bị chặn)</h2>' +
               '<div class="text-xs font-mono bg-slate-50 p-3 rounded-lg border border-slate-200">Thí sinh: ' + esc(base + "#/" + ROUTE_CONTESTANT) + '</div>' +
               '<div class="text-xs font-mono bg-slate-50 p-3 rounded-lg border border-slate-200">Cán bộ điểm danh: ' + esc(base + "#/" + ROUTE_STAFF) + '</div>' +
+              '<div class="text-xs font-mono bg-slate-50 p-3 rounded-lg border border-slate-200">Lãnh đạo theo dõi (chỉ xem thống kê): ' + esc(base + "#/" + ROUTE_LEADER) + '</div>' +
               '<div class="text-xs font-mono bg-slate-50 p-3 rounded-lg border border-slate-200">Quản trị BTC (có mật khẩu): ' + esc(base + "#/" + ROUTE_ADMIN) + '</div>' +
             '</div>' +
             '<div class="bg-white border border-slate-200 rounded-2xl p-5">' +
@@ -1424,14 +1413,19 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
           '</div>';
       }
 
+      const headerActions = isReadOnly
+        ? ""
+        : '<div class="flex flex-wrap items-center gap-2">' +
+            '<div class="flex gap-1 p-1 bg-slate-100 rounded-xl">' + tabBtn("stats", "Thống kê & Xuất DS") + tabBtn("config", "Cấu hình") + tabBtn("deploy", "Link & Code.gs") + '</div>' +
+            '<button type="button" onclick="logoutAdmin()" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-red-50 hover:text-red-700 text-xs font-semibold text-slate-600">Đăng xuất</button>' +
+          '</div>';
+
       root.innerHTML =
         '<div class="max-w-7xl mx-auto px-4 sm:px-6 py-6">' +
           '<div class="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 mb-6 border-b border-slate-200">' +
-            '<div><p class="text-xs text-slate-500">Ban Tổ chức · VCK Euréka 28 (2026)</p><h1 class="text-2xl font-bold text-slate-900 mt-1">Quản trị & Thống kê điểm danh</h1></div>' +
-            '<div class="flex flex-wrap items-center gap-2">' +
-              '<div class="flex gap-1 p-1 bg-slate-100 rounded-xl">' + tabBtn("stats", "Thống kê & Xuất DS") + tabBtn("config", "Cấu hình") + tabBtn("deploy", "Link & Code.gs") + '</div>' +
-              '<button type="button" onclick="logoutAdmin()" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-red-50 hover:text-red-700 text-xs font-semibold text-slate-600">Đăng xuất</button>' +
-            '</div>' +
+            '<div><p class="text-xs text-slate-500">' + (isReadOnly ? 'Ban Lãnh đạo · Theo dõi tiến độ VCK Euréka 28 (2026)' : 'Ban Tổ chức · VCK Euréka 28 (2026)') + '</p>' +
+            '<h1 class="text-2xl font-bold text-slate-900 mt-1">' + (isReadOnly ? 'Bảng theo dõi & Thống kê điểm danh' : 'Quản trị & Thống kê điểm danh') + '</h1></div>' +
+            headerActions +
           '</div>' +
           (connectionError ? '<div class="mb-5 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-900">' + esc(connectionError) + '</div>' : '') +
           body +
@@ -1565,6 +1559,11 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
         currentRoute = "thi-sinh";
         return;
       }
+      if (exactPath === ROUTE_LEADER && queryStr === "") {
+        routeKind = "valid";
+        currentRoute = "lanh-dao";
+        return;
+      }
       if (exactPath === ROUTE_ADMIN && queryStr === "") {
         routeKind = "valid";
         currentRoute = "quan-tri";
@@ -1575,7 +1574,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
     }
 
     function isAuthorizedDataRoute() {
-      return routeKind === "valid" && (currentRoute === "diem-danh" || currentRoute === "thi-sinh" || (currentRoute === "quan-tri" && isAdminAuthed));
+      return routeKind === "valid" && (currentRoute === "diem-danh" || currentRoute === "thi-sinh" || currentRoute === "lanh-dao" || (currentRoute === "quan-tri" && isAdminAuthed));
     }
 
     function updateNavUi() {
@@ -1603,9 +1602,10 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       if (routeKind === "invalid") { renderInvalidRouteView(); return; }
       if (currentRoute === "diem-danh") renderStaffView(restartCam);
       else if (currentRoute === "thi-sinh") renderContestantView(restartCam);
+      else if (currentRoute === "lanh-dao") renderAdminView(true);
       else if (currentRoute === "quan-tri") {
         if (!isAdminAuthed) renderAdminLoginView();
-        else renderAdminView();
+        else renderAdminView(false);
       }
     }
 
@@ -1618,7 +1618,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
     let autoSyncTimer = null;
     function scheduleAutoSync() {
       if (autoSyncTimer) clearTimeout(autoSyncTimer);
-      const delay = currentRoute === "quan-tri" && isAdminAuthed ? 5000 : 10000;
+      const delay = (currentRoute === "lanh-dao" || (currentRoute === "quan-tri" && isAdminAuthed)) ? 5000 : 10000;
       autoSyncTimer = setTimeout(async () => {
         if (isAuthorizedDataRoute() && !document.hidden) {
           await syncDatabase(true);

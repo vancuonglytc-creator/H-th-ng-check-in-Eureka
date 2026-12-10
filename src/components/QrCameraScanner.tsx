@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
-import { Camera, ImagePlus, RefreshCw, Search, VideoOff } from 'lucide-react';
+import { Camera, RefreshCw, Search, VideoOff } from 'lucide-react';
 
 interface QrCameraScannerProps {
   onCodeDetected: (code: string) => void;
@@ -63,67 +63,6 @@ function decodeCanvasWithJsQR(
   }
 }
 
-async function decodeImageFileWithJsQR(file: File): Promise<string | null> {
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Không tải được ảnh'));
-      el.src = objectUrl;
-    });
-
-    const natW = img.naturalWidth || img.width;
-    const natH = img.naturalHeight || img.height;
-    if (!natW || !natH) return null;
-
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return null;
-
-    // Try full image at 1200px, then 720px, then center 70% crop at 1000px
-    const passes: Array<{ maxDim: number; cropRatio: number }> = [
-      { maxDim: 1200, cropRatio: 1 },
-      { maxDim: 720, cropRatio: 1 },
-      { maxDim: 1000, cropRatio: 0.7 },
-    ];
-
-    const detector = createNativeBarcodeDetector();
-
-    for (const pass of passes) {
-      const srcW = Math.round(natW * pass.cropRatio);
-      const srcH = Math.round(natH * pass.cropRatio);
-      const srcX = Math.round((natW - srcW) / 2);
-      const srcY = Math.round((natH - srcH) / 2);
-
-      const scale = Math.min(1, pass.maxDim / Math.max(srcW, srcH));
-      const dstW = Math.max(1, Math.round(srcW * scale));
-      const dstH = Math.max(1, Math.round(srcH * scale));
-
-      canvas.width = dstW;
-      canvas.height = dstH;
-      ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, dstW, dstH);
-
-      if (detector) {
-        try {
-          const hits = await detector.detect(canvas);
-          const raw = hits?.[0]?.rawValue ? String(hits[0].rawValue).trim() : '';
-          if (raw) return raw;
-        } catch {
-          // Fallback to jsQR
-        }
-      }
-
-      const decoded = decodeCanvasWithJsQR(ctx, dstW, dstH);
-      if (decoded) return decoded;
-    }
-
-    return null;
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
-
 export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
   onCodeDetected,
   cooldownMs = 2400,
@@ -137,7 +76,6 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
   const timerRef = useRef<number | null>(null);
   const sessionTokenRef = useRef<number>(0);
   const detectorRef = useRef<NativeBarcodeDetector | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const lastCodeRef = useRef<string>('');
   const lastTimeRef = useRef<number>(0);
@@ -147,7 +85,6 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
   const [selectedCameraId, setSelectedCameraId] = useState<string>('');
   const [cameraState, setCameraState] = useState<'starting' | 'active' | 'error'>('starting');
   const [cameraError, setCameraError] = useState<string>('');
-  const [fileScanNotice, setFileScanNotice] = useState<string>('');
   const [manualCode, setManualCode] = useState<string>('');
   const [showCameraPicker, setShowCameraPicker] = useState<boolean>(false);
 
@@ -192,7 +129,6 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
     }
     lastCodeRef.current = clean;
     lastTimeRef.current = now;
-    setFileScanNotice('');
     onCodeDetectedRef.current(clean);
   };
 
@@ -266,7 +202,6 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
               found = String(hits[0].rawValue).trim();
             }
           } catch {
-            // Disable broken native detector and rely cleanly on jsQR
             detectorRef.current = null;
           }
         }
@@ -278,7 +213,7 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
             const vw = video.videoWidth;
             const vh = video.videoHeight;
 
-            // Alternate between full-frame scan and center 65% sharp crop (helps small/distant QR on 4K sensors)
+            // Alternate between full-frame scan and center 65% sharp crop
             const useCenterCrop = frameTick % 3 === 2;
             const srcW = useCenterCrop ? Math.round(vw * 0.65) : vw;
             const srcH = useCenterCrop ? Math.round(vh * 0.65) : vh;
@@ -330,8 +265,8 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
       setCameraState('error');
       setCameraError(
         ios
-          ? 'Trình duyệt trên iPhone không hỗ trợ camera trực tiếp. Hãy mở đường link bằng Safari hoặc bấm nút "Chụp QR" bên dưới.'
-          : 'Trình duyệt chưa hỗ trợ truy cập camera trực tiếp (cần HTTPS). Bạn có thể bấm "Chụp QR" hoặc nhập mã thẻ.'
+          ? 'Trình duyệt trên iPhone không hỗ trợ camera trực tiếp. Hãy mở đường link bằng Safari hoặc nhập mã thẻ bên dưới.'
+          : 'Trình duyệt chưa hỗ trợ truy cập camera trực tiếp (cần HTTPS). Bạn có thể nhập mã thẻ bên dưới.'
       );
       return;
     }
@@ -393,14 +328,14 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
       if (errName === 'NotAllowedError' || /NotAllowedError|Permission/i.test(rawMsg)) {
         setCameraError(
           ios
-            ? 'iPhone chưa cấp quyền Camera cho trình duyệt. Vào Cài đặt → Safari → Camera → Cho phép, hoặc bấm "Chụp QR" bên dưới.'
+            ? 'iPhone chưa cấp quyền Camera cho trình duyệt. Vào Cài đặt → Safari → Camera → Cho phép, hoặc nhập mã thẻ bên dưới.'
             : 'Bạn chưa cấp quyền truy cập Camera. Vui lòng cho phép quyền Camera rồi bấm Thử lại.'
         );
       } else {
         setCameraError(
           ios
-            ? 'Không mở được camera trực tiếp trên iPhone (nếu mở trong Zalo/Messenger, hãy mở bằng Safari hoặc dùng nút "Chụp QR").'
-            : rawMsg || 'Không thể khởi động camera. Bạn có thể bấm "Chụp QR" hoặc nhập mã thẻ.'
+            ? 'Không mở được camera trực tiếp trên iPhone (nếu mở trong Zalo/Messenger, hãy mở bằng Safari hoặc nhập mã thẻ bên dưới).'
+            : rawMsg || 'Không thể khởi động camera. Bạn có thể nhập mã thẻ bên dưới.'
         );
       }
       return;
@@ -414,7 +349,6 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
       return;
     }
 
-    // Critical attributes for iOS Safari / Chrome / WKWebView inline video playback
     video.setAttribute('playsinline', '');
     video.setAttribute('webkit-playsinline', '');
     video.muted = true;
@@ -443,7 +377,7 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
       if (sessionTokenRef.current !== token) return;
       await video.play().catch(() => {});
     } catch {
-      // Proceed to loop — Safari sometimes starts playback automatically via autoplay+muted
+      // Proceed to scan loop
     }
 
     if (sessionTokenRef.current !== token) return;
@@ -470,7 +404,6 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
     e.preventDefault();
     const cleaned = manualCode.trim();
     if (!cleaned) return;
-    setFileScanNotice('');
     onCodeDetected(cleaned);
     setManualCode('');
   };
@@ -484,36 +417,8 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
     await startCamera(selectedCameraId);
   };
 
-  const handlePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    setFileScanNotice('Đang đọc mã QR từ ảnh...');
-    try {
-      const decoded = await decodeImageFileWithJsQR(file);
-      if (decoded) {
-        setFileScanNotice('');
-        onCodeDetectedRef.current(decoded);
-      } else {
-        setFileScanNotice('Không nhận diện được mã QR trong ảnh. Hãy chụp gần và rõ nét hơn.');
-      }
-    } catch {
-      setFileScanNotice('Không đọc được ảnh vừa chụp. Vui lòng thử lại.');
-    }
-  };
-
   return (
     <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        onChange={(e) => void handlePhotoFileChange(e)}
-        className="hidden"
-      />
-
       {/* Live WebRTC Camera Viewport */}
       <div className="relative overflow-hidden rounded-xl bg-slate-950 aspect-[4/3] sm:aspect-square max-h-[250px] sm:max-h-[340px] mx-auto w-full flex items-center justify-center">
         <video
@@ -524,7 +429,7 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
           className="w-full h-full object-cover"
         />
 
-        {/* Visual framing guide corners (decoding scans both full frame and center crop) */}
+        {/* Visual framing guide corners */}
         {cameraState === 'active' && (
           <div
             aria-hidden="true"
@@ -565,45 +470,22 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
                 <RefreshCw className="w-3.5 h-3.5" />
                 Thử lại
               </button>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white text-slate-900 hover:bg-slate-100 text-xs font-semibold transition-colors min-h-[38px] whitespace-nowrap cursor-pointer"
-              >
-                <ImagePlus className="w-3.5 h-3.5" />
-                Chụp QR
-              </button>
             </div>
           </div>
         )}
       </div>
 
-      {fileScanNotice && (
-        <div className="mt-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-1.5 text-xs text-amber-900">
-          {fileScanNotice}
-        </div>
-      )}
-
-      {/* Compact Utility Bar: Photo QR Fallback + Camera Switcher + Restart */}
+      {/* Compact Utility Bar: Camera Selector + Restart */}
       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
         <p className="leading-snug text-[11px] sm:text-xs flex-1 min-w-[140px]">{helperText}</p>
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1 text-slate-700 hover:text-[#0B3D78] font-medium px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
-            title="Chụp ảnh thẻ QR bằng camera gốc"
-          >
-            <ImagePlus className="w-3.5 h-3.5" />
-            Chụp QR
-          </button>
           {cameras.length > 1 && (
             <button
               type="button"
               onClick={() => setShowCameraPicker((prev) => !prev)}
-              className="text-slate-600 hover:text-[#0B3D78] font-medium px-2 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
+              className="text-slate-700 hover:text-[#0B3D78] font-medium px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
             >
-              {showCameraPicker ? 'Ẩn cam' : 'Đổi cam'}
+              {showCameraPicker ? 'Ẩn camera' : 'Chọn camera'}
             </button>
           )}
           <button

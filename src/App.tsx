@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BarChart3, QrCode, RefreshCw, UserCheck } from 'lucide-react';
+import { BarChart3, Eye, QrCode, RefreshCw, UserCheck } from 'lucide-react';
 import {
   AdminPasswordGate,
   InvalidRouteView,
@@ -123,6 +123,7 @@ export default function App() {
     locationState.kind === 'valid' &&
     (locationState.route === 'diem-danh' ||
       locationState.route === 'thi-sinh' ||
+      locationState.route === 'lanh-dao' ||
       (locationState.route === 'quan-tri' && isAdminAuthed));
 
   const syncFromGoogleSheet = useCallback(
@@ -192,7 +193,8 @@ export default function App() {
     if (!activeDataRouteType) return;
     void syncFromGoogleSheet({ silent: false });
 
-    const intervalMs = activeDataRouteType === 'quan-tri' ? 5000 : 10000;
+    const intervalMs =
+      activeDataRouteType === 'quan-tri' || activeDataRouteType === 'lanh-dao' ? 5000 : 10000;
     const interval = window.setInterval(() => {
       if (!isDemoRef.current && !document.hidden) {
         void syncFromGoogleSheet({ silent: true });
@@ -505,6 +507,7 @@ export default function App() {
                 [
                   { id: 'diem-danh', label: 'Điểm danh' },
                   { id: 'thi-sinh', label: 'Thí sinh' },
+                  { id: 'lanh-dao', label: 'Lãnh đạo' },
                   { id: 'quan-tri', label: 'Quản trị' },
                 ] as const
               ).map((navItem) => {
@@ -573,6 +576,22 @@ export default function App() {
           />
         )}
 
+        {locationState.kind === 'valid' && locationState.route === 'lanh-dao' && (
+          <AdminDashboardView
+            config={config}
+            participants={participants}
+            isSyncing={isSyncing}
+            isDemoMode={isDemoMode}
+            isLegacyScript={isLegacyScript}
+            connectionError={connectionError}
+            onUpdateConfig={handleUpdateConfig}
+            onToggleDemoMode={handleToggleDemoMode}
+            onRefreshData={() => syncFromGoogleSheet({ silent: false, forceLive: true })}
+            onManualToggleCheckIn={handleManualToggleCheckIn}
+            readOnly
+          />
+        )}
+
         {locationState.kind === 'valid' &&
           locationState.route === 'quan-tri' &&
           (!isAdminAuthed ? (
@@ -598,12 +617,13 @@ export default function App() {
       {showAdminSwitcher && (
         <nav
           aria-label="Điều hướng di động quản trị"
-          className="sm:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-3"
+          className="sm:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-4"
         >
           {(
             [
               { id: 'diem-danh', label: 'Điểm danh', Icon: QrCode },
               { id: 'thi-sinh', label: 'Thí sinh', Icon: UserCheck },
+              { id: 'lanh-dao', label: 'Lãnh đạo', Icon: Eye },
               { id: 'quan-tri', label: 'Quản trị', Icon: BarChart3 },
             ] as const
           ).map(({ id, label, Icon }) => {

@@ -7,6 +7,7 @@ import type { PortalRoute } from '../types/eureka';
 export const ROUTE_PATHS: Record<PortalRoute, string> = {
   'diem-danh': 'btc-quet-ma-8k4v9x',
   'thi-sinh': 'ts-tra-cuu-e28-2026',
+  'lanh-dao': 'ld-theo-doi-6h8n3w',
   'quan-tri': 'qt-he-thong-9m2p7q',
 };
 
@@ -62,6 +63,13 @@ export function parseStrictHashLocation(): ParsedStrictLocation {
       route: 'thi-sinh',
       initialCode: (queryParams.get('code') || '').trim().toUpperCase(),
     };
+  }
+
+  if (exactPath === ROUTE_PATHS['lanh-dao']) {
+    if (queryStr !== '') {
+      return { kind: 'invalid', rawHash: hash };
+    }
+    return { kind: 'valid', route: 'lanh-dao', initialCode: '' };
   }
 
   if (exactPath === ROUTE_PATHS['quan-tri']) {
