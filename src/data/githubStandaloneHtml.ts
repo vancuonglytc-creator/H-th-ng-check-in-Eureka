@@ -20,13 +20,11 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"><\/script>
-  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"><\/script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/jsqr@1.4.0/dist/jsQR.js';document.head.appendChild(s);"><\/script>
   <style>
     body { font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8fafc; color: #0f172a; }
     .font-mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
     .tabular-nums { font-variant-numeric: tabular-nums; }
-    .qr-box video { width: 100% !important; height: 100% !important; object-fit: cover !important; border-radius: 0.75rem; }
-    .qr-box img[alt="Info icon"] { display: none !important; }
   </style>
 </head>
 <body class="min-h-screen flex flex-col">
@@ -93,8 +91,12 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
     let adminFieldFilter = "all";
     let adminSearch = "";
 
-    // Camera state
-    let qrInstance = null;
+    // Camera state (Direct WebRTC + Canvas + jsQR)
+    let activeMediaStream = null;
+    let scanLoopTimer = null;
+    let camSessionToken = 0;
+    let scanOffscreenCanvas = null;
+    let nativeBarcodeDetector = null;
     let availableCameras = [];
     let currentCameraId = "";
     let lastCode = "";
@@ -453,7 +455,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       }
     }
 
-    // --- CROSS-PLATFORM CAMERA ENGINE (iOS SAFARI/CHROME, ANDROID, USB WEBCAMS) ---
+    // --- CROSS-PLATFORM CAMERA ENGINE (DIRECT WebRTC + CANVAS + jsQR / BarcodeDetector) ---
     let activeReaderId = "";
     let activeOnDetected = null;
 
@@ -462,51 +464,48 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       return /iPad|iPhone|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     }
 
-    function supportsBarcodeDetector() {
-      return ("BarcodeDetector" in window) && !isIOS();
-    }
-
-    function pickDefault1xCamera(devices) {
-      if (!devices || !devices.length) return null;
-      const back = devices.filter(d => /back|rear|environment|sau/i.test(d.label || ""));
-      if (back.length > 0) {
-        const std1x = back.find(d => !/ultra|wide|0\\.5|0,5|tele|macro|depth|dual|triple/i.test(d.label || ""));
-        return (std1x || back[0]).id;
-      }
-      const ext = devices.find(d => /usb|external|logitech|c920|c922|brio|webcam/i.test(d.label || ""));
-      return (ext || devices[0]).id;
-    }
-
-    async function configureLiveVideo(readerId) {
+    function getNativeDetector() {
+      if (isIOS() || typeof window.BarcodeDetector !== "function") return null;
+      if (nativeBarcodeDetector) return nativeBarcodeDetector;
       try {
-        const vid = document.querySelector("#" + readerId + " video");
-        if (!vid) return;
-        vid.setAttribute("playsinline", "true");
-        vid.setAttribute("webkit-playsinline", "true");
-        vid.setAttribute("muted", "true");
-        vid.setAttribute("autoplay", "true");
-        vid.muted = true;
-        try { await vid.play(); } catch (e) {}
-        if (!vid.srcObject) return;
-        const track = vid.srcObject.getVideoTracks()[0];
-        if (!track || !track.getCapabilities) return;
-        const caps = track.getCapabilities();
-        const adv = [];
-        if (caps.focusMode && caps.focusMode.indexOf("continuous") !== -1) adv.push({ focusMode: "continuous" });
-        if (!isIOS() && caps.zoom) {
-          const z = Math.min(Math.max(1.0, caps.zoom.min), caps.zoom.max);
-          adv.push({ zoom: z });
-        }
-        if (adv.length) await track.applyConstraints({ advanced: adv });
-      } catch (e) {}
+        nativeBarcodeDetector = new window.BarcodeDetector({ formats: ["qr_code"] });
+        return nativeBarcodeDetector;
+      } catch (e) {
+        return null;
+      }
     }
 
-    async function stopCamera() {
-      if (!qrInstance) return;
-      const inst = qrInstance;
-      qrInstance = null;
-      try { if (inst.isScanning) await inst.stop(); } catch (e) {}
-      try { inst.clear(); } catch (e) {}
+    function decodeCanvasJsQR(ctx, w, h) {
+      if (typeof jsQR !== "function") return null;
+      try {
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const res = jsQR(imgData.data, w, h, { inversionAttempts: "attemptBoth" });
+        const txt = res && res.data ? String(res.data).trim() : "";
+        return txt || null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function stopCamera() {
+      camSessionToken += 1;
+      if (scanLoopTimer) {
+        clearTimeout(scanLoopTimer);
+        scanLoopTimer = null;
+      }
+      if (activeMediaStream) {
+        try {
+          activeMediaStream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+        } catch (e) {}
+        activeMediaStream = null;
+      }
+      if (activeReaderId) {
+        const vid = document.getElementById(activeReaderId + "_video");
+        if (vid) {
+          try { vid.pause(); } catch (e) {}
+          vid.srcObject = null;
+        }
+      }
     }
 
     function setCamStatusMsg(readerId, msg, isErr) {
@@ -524,17 +523,56 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       box.textContent = msg;
     }
 
+    function setCamOverlay(readerId, state, errMsg) {
+      const overlay = document.getElementById(readerId + "_overlay");
+      const guide = document.getElementById(readerId + "_guide");
+      if (guide) guide.style.display = state === "active" ? "flex" : "none";
+      if (!overlay) return;
+      if (state === "active") {
+        overlay.style.display = "none";
+        overlay.innerHTML = "";
+      } else if (state === "starting") {
+        overlay.style.display = "flex";
+        overlay.innerHTML = '<div class="text-center px-5"><p class="text-xs sm:text-sm font-medium text-white">Đang mở camera quét QR...</p><p class="text-[11px] text-slate-400 mt-1">Vui lòng chọn “Cho phép” nếu thiết bị hỏi quyền camera.</p></div>';
+      } else {
+        overlay.style.display = "flex";
+        overlay.innerHTML = '<div class="text-center px-4">' +
+          '<p class="text-sm font-semibold text-white">Không mở được camera trực tiếp</p>' +
+          '<p class="text-xs text-slate-300 mt-1 max-w-xs mx-auto leading-relaxed">' + esc(errMsg || "") + '</p>' +
+          '<div class="mt-3 flex flex-wrap items-center justify-center gap-2">' +
+            '<button type="button" onclick="restartActiveCam(\\'' + readerId + '\\')" class="px-3.5 py-2 rounded-lg bg-[#0B3D78] text-white text-xs font-semibold">Thử lại</button>' +
+            '<button type="button" onclick="triggerPhotoQr(\\'' + readerId + '\\')" class="px-3.5 py-2 rounded-lg bg-white text-slate-900 text-xs font-semibold">Chụp QR</button>' +
+          '</div></div>';
+      }
+    }
+
     function populateCameraSelect(readerId) {
       const sel = document.getElementById(readerId + "_select");
       const wrap = document.getElementById(readerId + "_select_wrap");
+      const btn = document.getElementById(readerId + "_switch_btn");
+      if (btn) btn.style.display = (availableCameras && availableCameras.length > 1) ? "inline-block" : "none";
       if (!sel || !wrap) return;
       if (!availableCameras || availableCameras.length <= 1) {
         wrap.style.display = "none";
         return;
       }
       sel.innerHTML = '<option value="">Tự động (Camera sau 1x)</option>' + availableCameras.map((c, idx) =>
-        '<option value="' + esc(c.id) + '"' + (c.id === currentCameraId ? " selected" : "") + '>' + esc(c.label || ("Camera " + (idx + 1))) + '</option>'
+        '<option value="' + esc(c.deviceId) + '"' + (c.deviceId === currentCameraId ? " selected" : "") + '>' + esc(c.label || ("Camera " + (idx + 1))) + '</option>'
       ).join("");
+    }
+
+    async function refreshCameraDevices(readerId, activeTrack) {
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        availableCameras = devs.filter(d => d.kind === "videoinput" && d.deviceId).map((d, idx) => ({
+          deviceId: d.deviceId,
+          label: d.label || ("Camera " + (idx + 1))
+        }));
+        const activeId = activeTrack && activeTrack.getSettings ? activeTrack.getSettings().deviceId : "";
+        if (activeId) currentCameraId = activeId;
+        populateCameraSelect(readerId);
+      } catch (e) {}
     }
 
     window.toggleCamPicker = function(readerId) {
@@ -546,12 +584,13 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
 
     window.switchCamById = function(readerId, camId) {
       if (!activeOnDetected) return;
-      startCamera(readerId, activeOnDetected, camId || "__AUTO__");
+      currentCameraId = camId || "";
+      startCamera(readerId, activeOnDetected, currentCameraId);
     };
 
     window.restartActiveCam = function(readerId) {
       if (!activeOnDetected) return;
-      startCamera(readerId, activeOnDetected, "__AUTO__");
+      startCamera(readerId, activeOnDetected, currentCameraId);
     };
 
     window.triggerPhotoQr = function(readerId) {
@@ -562,67 +601,59 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
     window.handlePhotoQrInput = async function(readerId, inputEl) {
       const file = inputEl.files && inputEl.files[0];
       inputEl.value = "";
-      if (!file || typeof Html5Qrcode === "undefined") return;
+      if (!file) return;
       setCamStatusMsg(readerId, "Đang đọc mã QR từ ảnh...", false);
-      let helperDiv = document.getElementById("qrFileDecoderHidden");
-      if (!helperDiv) {
-        helperDiv = document.createElement("div");
-        helperDiv.id = "qrFileDecoderHidden";
-        helperDiv.style.display = "none";
-        document.body.appendChild(helperDiv);
-      }
-      let helperQr = null;
+      const url = URL.createObjectURL(file);
       try {
-        helperQr = new Html5Qrcode("qrFileDecoderHidden", false);
-        const decoded = await helperQr.scanFile(file, false);
-        const clean = String(decoded || "").trim();
-        if (clean && activeOnDetected) {
+        const img = await new Promise((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error("img"));
+          el.src = url;
+        });
+        const natW = img.naturalWidth || img.width;
+        const natH = img.naturalHeight || img.height;
+        const c = document.createElement("canvas");
+        const ctx = c.getContext("2d", { willReadFrequently: true });
+        const det = getNativeDetector();
+        const passes = [{ maxDim: 1200, ratio: 1 }, { maxDim: 720, ratio: 1 }, { maxDim: 1000, ratio: 0.7 }];
+        let decoded = null;
+        for (const p of passes) {
+          const sw = Math.round(natW * p.ratio);
+          const sh = Math.round(natH * p.ratio);
+          const sx = Math.round((natW - sw) / 2);
+          const sy = Math.round((natH - sh) / 2);
+          const scale = Math.min(1, p.maxDim / Math.max(sw, sh));
+          const dw = Math.max(1, Math.round(sw * scale));
+          const dh = Math.max(1, Math.round(sh * scale));
+          c.width = dw;
+          c.height = dh;
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
+          if (det) {
+            try {
+              const hits = await det.detect(c);
+              if (hits && hits[0] && hits[0].rawValue) decoded = String(hits[0].rawValue).trim();
+            } catch (e) {}
+          }
+          if (!decoded) decoded = decodeCanvasJsQR(ctx, dw, dh);
+          if (decoded) break;
+        }
+        if (decoded && activeOnDetected) {
           setCamStatusMsg(readerId, "", false);
-          activeOnDetected(clean);
+          activeOnDetected(decoded);
         } else {
-          setCamStatusMsg(readerId, "Không đọc được mã QR trong ảnh. Hãy chụp rõ và gần hơn.", true);
+          setCamStatusMsg(readerId, "Không nhận diện được mã QR trong ảnh. Hãy chụp gần và rõ nét hơn.", true);
         }
       } catch (e) {
-        setCamStatusMsg(readerId, "Không nhận diện được mã QR trong ảnh. Hãy chụp rõ nét mã QR trên thẻ.", true);
+        setCamStatusMsg(readerId, "Không đọc được ảnh vừa chụp. Vui lòng thử lại.", true);
       } finally {
-        try { if (helperQr) helperQr.clear(); } catch (e) {}
+        URL.revokeObjectURL(url);
       }
     };
 
-    function createHtml5QrInstance(readerId) {
-      const qrFormats = typeof Html5QrcodeSupportedFormats !== "undefined" ? [Html5QrcodeSupportedFormats.QR_CODE] : [0];
-      try {
-        return new Html5Qrcode(readerId, {
-          verbose: false,
-          formatsToSupport: qrFormats,
-          experimentalFeatures: { useBarCodeDetectorIfSupported: supportsBarcodeDetector() }
-        });
-      } catch (e) {
-        return new Html5Qrcode(readerId, false);
-      }
-    }
-
-    async function startCamera(readerId, onDetected, forceId) {
-      await stopCamera();
-      activeReaderId = readerId;
-      activeOnDetected = onDetected;
-      const el = document.getElementById(readerId);
-      if (!el || typeof Html5Qrcode === "undefined") return;
-
-      const ios = isIOS();
-      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
-        setCamStatusMsg(
-          readerId,
-          ios
-            ? 'Trình duyệt trên iPhone chưa hỗ trợ camera trực tiếp. Hãy mở đường link bằng Safari hoặc bấm nút "Chụp QR" bên dưới.'
-            : 'Trình duyệt chưa hỗ trợ camera trực tiếp. Hãy bấm "Chụp QR" hoặc nhập mã thẻ.',
-          true
-        );
-        return;
-      }
-
-      setCamStatusMsg(readerId, "", false);
-      const fps = ios ? 12 : 18;
+    function runScanLoop(readerId, onDetected, token) {
+      if (!scanOffscreenCanvas) scanOffscreenCanvas = document.createElement("canvas");
+      let frameTick = 0;
 
       const handleHit = (txt) => {
         const clean = String(txt || "").trim();
@@ -631,76 +662,170 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
         if (clean === lastCode && now - lastCodeTs < 2400) return;
         lastCode = clean;
         lastCodeTs = now;
+        setCamStatusMsg(readerId, "", false);
         onDetected(clean);
       };
 
-      const attempts = [];
-      const explicitId = forceId && forceId !== "__AUTO__" ? forceId : "";
+      const tick = async () => {
+        if (camSessionToken !== token) return;
+        const vid = document.getElementById(readerId + "_video");
+        if (vid && vid.readyState >= 2 && vid.videoWidth > 0 && vid.videoHeight > 0) {
+          let found = null;
+          const det = getNativeDetector();
+          if (det) {
+            try {
+              const hits = await det.detect(vid);
+              if (hits && hits.length && hits[0].rawValue) {
+                found = String(hits[0].rawValue).trim();
+              }
+            } catch (e) {
+              nativeBarcodeDetector = null;
+            }
+          }
+          if (!found && camSessionToken === token) {
+            const ctx = scanOffscreenCanvas.getContext("2d", { willReadFrequently: true });
+            if (ctx) {
+              const vw = vid.videoWidth;
+              const vh = vid.videoHeight;
+              const useCrop = (frameTick % 3 === 2);
+              const sw = useCrop ? Math.round(vw * 0.65) : vw;
+              const sh = useCrop ? Math.round(vh * 0.65) : vh;
+              const sx = Math.round((vw - sw) / 2);
+              const sy = Math.round((vh - sh) / 2);
+              const scale = Math.min(1, 640 / Math.max(sw, sh));
+              const dw = Math.max(1, Math.round(sw * scale));
+              const dh = Math.max(1, Math.round(sh * scale));
+              if (scanOffscreenCanvas.width !== dw || scanOffscreenCanvas.height !== dh) {
+                scanOffscreenCanvas.width = dw;
+                scanOffscreenCanvas.height = dh;
+              }
+              ctx.drawImage(vid, sx, sy, sw, sh, 0, 0, dw, dh);
+              found = decodeCanvasJsQR(ctx, dw, dh);
+            }
+          }
+          frameTick += 1;
+          if (found && camSessionToken === token) {
+            handleHit(found);
+          }
+        }
+        if (camSessionToken === token) {
+          scanLoopTimer = setTimeout(tick, 110);
+        }
+      };
 
-      if (explicitId) {
-        currentCameraId = explicitId;
-        attempts.push({ target: explicitId, cfg: { fps, disableFlip: false } });
-      } else if (ios) {
-        // On iPhone/iPad: start directly with facingMode environment (skip getCameras() first!)
-        currentCameraId = "";
-        attempts.push({
-          target: { facingMode: "environment" },
-          cfg: { fps, disableFlip: false, videoConstraints: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } } }
-        });
-        attempts.push({ target: { facingMode: "environment" }, cfg: { fps, disableFlip: false } });
-        attempts.push({ target: { facingMode: "user" }, cfg: { fps, disableFlip: false } });
-      } else {
-        try {
-          availableCameras = await Html5Qrcode.getCameras();
-          currentCameraId = pickDefault1xCamera(availableCameras) || "";
-          populateCameraSelect(readerId);
-        } catch (e) {
-          currentCameraId = "";
-        }
-        if (currentCameraId) {
-          attempts.push({ target: currentCameraId, cfg: { fps, disableFlip: false } });
-        }
-        attempts.push({
-          target: { facingMode: "environment" },
-          cfg: { fps, disableFlip: false, videoConstraints: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } } }
-        });
-        attempts.push({ target: { facingMode: "environment" }, cfg: { fps, disableFlip: false } });
-        attempts.push({ target: { facingMode: "user" }, cfg: { fps, disableFlip: false } });
+      scanLoopTimer = setTimeout(tick, 150);
+    }
+
+    async function startCamera(readerId, onDetected, forceId) {
+      stopCamera();
+      const token = camSessionToken;
+      activeReaderId = readerId;
+      activeOnDetected = onDetected;
+
+      const vid = document.getElementById(readerId + "_video");
+      if (!vid) return;
+
+      const ios = isIOS();
+      setCamStatusMsg(readerId, "", false);
+      setCamOverlay(readerId, "starting", "");
+
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+        setCamOverlay(
+          readerId,
+          "error",
+          ios
+            ? 'Trình duyệt trên iPhone không hỗ trợ camera trực tiếp. Hãy mở link bằng Safari hoặc bấm nút "Chụp QR".'
+            : 'Trình duyệt chưa hỗ trợ camera trực tiếp (cần HTTPS). Hãy bấm "Chụp QR" hoặc nhập mã thẻ.'
+        );
+        return;
       }
 
+      const explicitId = forceId && forceId !== "__AUTO__" ? forceId : "";
+      const attempts = explicitId
+        ? [
+            { video: { deviceId: { exact: explicitId }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+            { video: { deviceId: { exact: explicitId } }, audio: false },
+            { video: true, audio: false }
+          ]
+        : [
+            { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+            { video: { facingMode: "environment" }, audio: false },
+            { video: true, audio: false }
+          ];
+
+      let stream = null;
       let lastErr = null;
-      for (const att of attempts) {
-        qrInstance = createHtml5QrInstance(readerId);
+      for (const c of attempts) {
+        if (camSessionToken !== token) return;
         try {
-          await qrInstance.start(att.target, att.cfg, handleHit);
-          setTimeout(() => configureLiveVideo(readerId), 250);
-          if (ios && !availableCameras.length) {
-            Html5Qrcode.getCameras().then(devs => {
-              availableCameras = devs || [];
-              populateCameraSelect(readerId);
-            }).catch(() => {});
-          }
-          return;
+          stream = await navigator.mediaDevices.getUserMedia(c);
+          break;
         } catch (err) {
           lastErr = err;
-          await stopCamera();
+          if (err && (err.name === "NotAllowedError" || err.name === "SecurityError")) break;
         }
       }
 
-      const msg = lastErr && lastErr.message ? lastErr.message : "";
-      setCamStatusMsg(
-        readerId,
-        /NotAllowedError|Permission/i.test(msg)
-          ? (ios ? 'iPhone chưa cấp quyền Camera. Vào Cài đặt → Safari → Camera → Cho phép, hoặc dùng nút "Chụp QR".' : 'Bạn chưa cấp quyền Camera. Hãy cho phép rồi bấm Thử lại.')
-          : (ios ? 'Không mở được camera trực tiếp trên iPhone (nếu mở qua Zalo/Messenger, hãy mở bằng Safari hoặc dùng nút "Chụp QR").' : 'Không khởi động được camera. Hãy bấm "Chụp QR" hoặc nhập mã thẻ.'),
-        true
-      );
+      if (camSessionToken !== token) {
+        if (stream) stream.getTracks().forEach(t => t.stop());
+        return;
+      }
+
+      if (!stream) {
+        const msg = lastErr && lastErr.message ? lastErr.message : "";
+        const errName = lastErr && lastErr.name ? lastErr.name : "";
+        setCamOverlay(
+          readerId,
+          "error",
+          (errName === "NotAllowedError" || /NotAllowedError|Permission/i.test(msg))
+            ? (ios ? 'iPhone chưa cấp quyền Camera. Vào Cài đặt → Safari → Camera → Cho phép, hoặc dùng nút "Chụp QR".' : 'Bạn chưa cấp quyền Camera. Hãy cho phép rồi bấm Thử lại.')
+            : (ios ? 'Không mở được camera trực tiếp trên iPhone (nếu mở trong Zalo/Messenger, hãy mở bằng Safari hoặc dùng nút "Chụp QR").' : 'Không khởi động được camera. Hãy bấm "Chụp QR" hoặc nhập mã thẻ.')
+        );
+        return;
+      }
+
+      activeMediaStream = stream;
+      vid.setAttribute("playsinline", "");
+      vid.setAttribute("webkit-playsinline", "");
+      vid.muted = true;
+      vid.autoplay = true;
+      vid.srcObject = stream;
+
+      await new Promise((resolve) => {
+        if (vid.readyState >= 2) { resolve(); return; }
+        let done = false;
+        const fin = () => { if (!done) { done = true; resolve(); } };
+        vid.addEventListener("loadedmetadata", fin, { once: true });
+        vid.addEventListener("canplay", fin, { once: true });
+        setTimeout(fin, 1800);
+      });
+
+      if (camSessionToken !== token) return;
+      try { await vid.play(); } catch (e) {}
+      if (camSessionToken !== token) return;
+
+      setCamOverlay(readerId, "active", "");
+
+      const track = stream.getVideoTracks()[0];
+      if (track) {
+        try {
+          if (track.getCapabilities) {
+            const caps = track.getCapabilities();
+            if (caps.focusMode && caps.focusMode.indexOf("continuous") !== -1) {
+              track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+            }
+          }
+        } catch (e) {}
+        refreshCameraDevices(readerId, track);
+      }
+
+      runScanLoop(readerId, onDetected, token);
     }
 
     function renderCamBoxInner(readerId, helperText) {
-      return '<div class="relative overflow-hidden rounded-xl bg-slate-950 aspect-[4/3] sm:aspect-square max-h-[240px] sm:max-h-[340px] mx-auto w-full">' +
-          '<div id="' + readerId + '" class="qr-box w-full h-full"></div>' +
-          '<div aria-hidden="true" class="pointer-events-none absolute inset-0 flex items-center justify-center">' +
+      return '<div class="relative overflow-hidden rounded-xl bg-slate-950 aspect-[4/3] sm:aspect-square max-h-[250px] sm:max-h-[340px] mx-auto w-full flex items-center justify-center">' +
+          '<video id="' + readerId + '_video" playsinline webkit-playsinline muted autoplay class="w-full h-full object-cover"></video>' +
+          '<div id="' + readerId + '_guide" aria-hidden="true" style="display:none" class="pointer-events-none absolute inset-0 items-center justify-center">' +
             '<div class="relative w-40 h-40 sm:w-48 sm:h-48">' +
               '<span class="absolute top-0 left-0 w-5 h-5 border-t-2 border-l-2 border-white/90 rounded-tl-md"></span>' +
               '<span class="absolute top-0 right-0 w-5 h-5 border-t-2 border-r-2 border-white/90 rounded-tr-md"></span>' +
@@ -708,6 +833,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
               '<span class="absolute bottom-0 right-0 w-5 h-5 border-b-2 border-r-2 border-white/90 rounded-br-md"></span>' +
             '</div>' +
           '</div>' +
+          '<div id="' + readerId + '_overlay" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/85 text-white"></div>' +
         '</div>' +
         '<div id="' + readerId + '_status" style="display:none"></div>' +
         '<input id="' + readerId + '_file" type="file" accept="image/*" capture="environment" onchange="handlePhotoQrInput(\\'' + readerId + '\\', this)" style="display:none" />' +
@@ -715,7 +841,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
           '<span class="flex-1 min-w-[120px]">' + esc(helperText) + '</span>' +
           '<div class="flex items-center gap-1.5 shrink-0">' +
             '<button type="button" onclick="triggerPhotoQr(\\'' + readerId + '\\')" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:text-[#0B3D78] font-medium">Chụp QR</button>' +
-            '<button type="button" onclick="toggleCamPicker(\\'' + readerId + '\\')" class="px-2 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-[#0B3D78] font-medium">Đổi cam</button>' +
+            '<button id="' + readerId + '_switch_btn" type="button" style="display:none" onclick="toggleCamPicker(\\'' + readerId + '\\')" class="px-2 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-[#0B3D78] font-medium">Đổi cam</button>' +
             '<button type="button" onclick="restartActiveCam(\\'' + readerId + '\\')" class="px-2 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 font-medium" title="Bật lại camera">↻</button>' +
           '</div>' +
         '</div>' +
