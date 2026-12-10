@@ -35,7 +35,8 @@ export const ContestantPortalView: React.FC<ContestantPortalViewProps> = ({
 }) => {
   const [lookupCode, setLookupCode] = useState<string>(initialCode.trim().toUpperCase());
   const [notFoundCode, setNotFoundCode] = useState<string>('');
-  const [showMobileScanner, setShowMobileScanner] = useState<boolean>(!initialCode);
+  // Unmounts QrCameraScanner once a contestant card is found so camera stops & never beeps again
+  const [isScannerOpen, setIsScannerOpen] = useState<boolean>(!initialCode);
 
   const selectedParticipant = useMemo(() => {
     if (!lookupCode) return null;
@@ -61,7 +62,7 @@ export const ContestantPortalView: React.FC<ContestantPortalViewProps> = ({
       playFeedbackTone('SUCCESS');
       setLookupCode(code);
       setNotFoundCode('');
-      setShowMobileScanner(false);
+      setIsScannerOpen(false);
     } else {
       playFeedbackTone('ERROR');
       setLookupCode('');
@@ -69,46 +70,54 @@ export const ContestantPortalView: React.FC<ContestantPortalViewProps> = ({
     }
   };
 
+  const handleOpenScanner = () => {
+    setNotFoundCode('');
+    setIsScannerOpen(true);
+  };
+
   const completedStepsCount = timelineSteps.filter((s) => s.state === 'completed').length;
   const requiredStepsCount = timelineSteps.filter((s) => s.state !== 'skipped').length;
+  const progressPct =
+    requiredStepsCount > 0 ? Math.round((completedStepsCount / requiredStepsCount) * 100) : 0;
+
   const regionLabel = selectedParticipant
     ? isHcmRegion(selectedParticipant.region)
-      ? 'TP. Hồ Chí Minh (HCM)'
-      : selectedParticipant.region || 'Khu vực Tỉnh'
+      ? 'TP.HCM'
+      : selectedParticipant.region || 'Tỉnh'
     : '';
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-8">
-      {/* Page Title */}
-      <div className="mb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-5 border-b border-slate-200">
-        <div>
-          <p className="text-xs font-medium text-slate-500">
-            Cổng tra cứu dành cho thí sinh · Vòng Chung kết Euréka lần thứ 28 (2026)
+    <div className="max-w-4xl mx-auto px-3 sm:px-6 py-3 sm:py-6">
+      {/* Compact Page Header */}
+      <div className="mb-3.5 sm:mb-5 flex flex-wrap items-center justify-between gap-2 pb-3 sm:pb-4 border-b border-slate-200">
+        <div className="min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+            Cổng tra cứu thí sinh · VCK Euréka 28 (2026)
             {isDemoMode ? ' · Dữ liệu mẫu' : ''}
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight mt-1 text-balance">
-            Tra cứu thông tin & Tiến trình điểm danh
+          <h1 className="text-lg sm:text-2xl font-bold text-slate-900 tracking-tight mt-0.5 truncate">
+            Tra cứu thông tin & Tiến trình
           </h1>
         </div>
 
         {selectedParticipant && (
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void onRefreshData()}
               disabled={isSyncing}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 min-h-[38px] sm:min-h-[42px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
             >
-              <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
-              Cập nhật tiến trình
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              Cập nhật
             </button>
             <button
               type="button"
-              onClick={() => setShowMobileScanner((prev) => !prev)}
-              className="lg:hidden inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#0B3D78] hover:bg-[#082D5A] text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+              onClick={() => (isScannerOpen ? setIsScannerOpen(false) : handleOpenScanner())}
+              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 min-h-[38px] sm:min-h-[42px] rounded-xl bg-[#0B3D78] hover:bg-[#082D5A] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
             >
-              <QrCode className="w-4 h-4" />
-              {showMobileScanner ? 'Ẩn camera' : 'Quét thẻ khác'}
+              <QrCode className="w-3.5 h-3.5" />
+              {isScannerOpen ? 'Đóng camera' : 'Quét thẻ khác'}
             </button>
           </div>
         )}
@@ -116,29 +125,25 @@ export const ContestantPortalView: React.FC<ContestantPortalViewProps> = ({
 
       {/* Optional BTC Notice Banner */}
       {config.contestantNotice.trim() !== '' && (
-        <div className="mb-6 rounded-xl bg-sky-50 border border-sky-200 px-4 py-3.5 text-sm text-sky-950">
-          <span className="font-semibold text-[#0B3D78]">Thông báo từ Ban Tổ chức: </span>
+        <div className="mb-3.5 sm:mb-5 rounded-xl bg-sky-50 border border-sky-200 px-3.5 py-2.5 text-xs sm:text-sm text-sky-950">
+          <span className="font-semibold text-[#0B3D78]">Thông báo BTC: </span>
           <span>{config.contestantNotice}</span>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Camera Scanner (always visible on desktop, collapsible on mobile once found) */}
-        <div
-          className={`lg:col-span-5 ${
-            selectedParticipant && !showMobileScanner ? 'hidden lg:block' : 'block'
-          }`}
-        >
+      {/* Camera Scanner (Mounted ONLY when scanning; unmounts immediately once found) */}
+      {(isScannerOpen || !selectedParticipant) && (
+        <div className="mb-4 max-w-md mx-auto">
           <QrCameraScanner
             onCodeDetected={handleLookup}
-            placeholder="Nhập mã số thẻ của bạn (VD: E28001)..."
-            submitLabel="Xem thông tin"
-            helperText="Quét mã QR in trên thẻ thí sinh để xem phòng thi, xe di chuyển, quầy check-in và tiến trình điểm danh."
+            placeholder="Nhập mã thẻ của bạn (VD: E28001)..."
+            submitLabel="Xem"
+            helperText="Quét mã QR trên thẻ — camera sẽ tự tắt ngay khi nhận diện xong."
           />
 
           {isDemoMode && (
-            <div className="mt-3 text-xs text-slate-500 px-1">
-              Mã thử nghiệm nhanh:{' '}
+            <div className="mt-2.5 text-xs text-slate-500 px-1 text-center">
+              Mã thử nhanh:{' '}
               {Object.keys(participants).map((code, idx) => (
                 <React.Fragment key={code}>
                   {idx > 0 && ' · '}
@@ -154,247 +159,227 @@ export const ContestantPortalView: React.FC<ContestantPortalViewProps> = ({
             </div>
           )}
         </div>
+      )}
 
-        {/* Right: Contestant Profile & Attendance Timeline */}
-        <div className="lg:col-span-7 space-y-6">
-          {notFoundCode && !selectedParticipant && (
-            <div className="rounded-2xl bg-red-50 border border-red-200 p-5 flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
-              <div>
-                <h2 className="text-base font-bold text-red-900">
-                  Không tìm thấy mã số thẻ “{notFoundCode}”
+      {/* Not Found Alert */}
+      {notFoundCode && !selectedParticipant && (
+        <div className="max-w-md mx-auto rounded-2xl bg-red-50 border border-red-200 p-3.5 flex items-start gap-2.5">
+          <AlertCircle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
+          <div>
+            <h2 className="text-sm font-bold text-red-900">
+              Không tìm thấy mã số thẻ “{notFoundCode}”
+            </h2>
+            <p className="text-xs text-red-800 mt-0.5">
+              Vui lòng kiểm tra lại mã thẻ hoặc nhấn “Đồng bộ” ở góc trên.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Contestant Profile & Compact Attendance Timeline */}
+      {selectedParticipant && (
+        <div className="space-y-3.5 sm:space-y-5">
+          {/* Compact Identity & Event Logistics Card */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5">
+            {/* Side-by-side Identity Header */}
+            <div className="flex items-start justify-between gap-2.5 pb-3 border-b border-slate-200">
+              <div className="min-w-0">
+                <div className="text-[11px] font-medium text-slate-500 truncate">
+                  {selectedParticipant.role || 'Thí sinh'}
+                  <span className="mx-1" aria-hidden="true">
+                    ·
+                  </span>
+                  <span>Khu vực {regionLabel}</span>
+                </div>
+                <h2 className="text-lg sm:text-2xl font-bold text-slate-900 leading-tight mt-0.5 truncate">
+                  {selectedParticipant.name || 'Chưa cập nhật họ tên'}
                 </h2>
-                <p className="text-sm text-red-800 mt-1">
-                  Vui lòng kiểm tra lại mã trên thẻ dự thi hoặc nhấn “Đồng bộ” để tải dữ liệu mới
-                  nhất từ Ban Tổ chức.
+                <p className="text-xs sm:text-sm text-slate-600 mt-0.5 leading-snug">
+                  {selectedParticipant.unit || 'Chưa cập nhật đơn vị'}
                 </p>
               </div>
-            </div>
-          )}
 
-          {!selectedParticipant ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-8 sm:p-10 text-center">
-              <div className="w-12 h-12 rounded-xl bg-slate-100 text-slate-500 mx-auto flex items-center justify-center mb-3">
-                <QrCode className="w-6 h-6" />
+              <div className="text-right shrink-0">
+                <div className="text-[11px] font-medium text-slate-500">Mã thẻ</div>
+                <div className="text-xl sm:text-3xl font-mono font-bold text-red-600 tracking-tight tabular-nums leading-tight">
+                  {selectedParticipant.cardCode}
+                </div>
               </div>
-              <h2 className="text-base font-semibold text-slate-900">
-                Quét mã QR trên thẻ để xem thông tin cá nhân
-              </h2>
-              <p className="text-sm text-slate-500 mt-1.5 max-w-md mx-auto leading-relaxed">
-                Hệ thống sẽ hiển thị đầy đủ mã số thẻ, đề tài dự thi, phòng thi, phương tiện di
-                chuyển, quầy check-in lễ tổng kết và tiến trình điểm danh theo khu vực của bạn.
-              </p>
             </div>
-          ) : (
-            <>
-              {/* Contestant Identity & Event Logistics Card */}
-              <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
-                {/* Identity Header */}
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-5 border-b border-slate-200">
-                  <div>
-                    <div className="text-xs font-medium text-slate-500">
-                      {selectedParticipant.role || 'Thí sinh'}
-                      <span className="mx-1.5" aria-hidden="true">
-                        ·
+
+            {/* Compact Highlighted Topics */}
+            <div className="mt-3 rounded-xl bg-sky-50/75 border border-sky-200 px-3 py-2.5 sm:p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
+                <span className="text-[11px] font-semibold text-[#0B3D78]">
+                  Đề tài dự thi ({selectedParticipant.topics.length})
+                </span>
+                <span className="text-[11px] font-medium text-slate-600">
+                  Lĩnh vực:{' '}
+                  <strong className="text-slate-900">
+                    {selectedParticipant.field || 'Chưa cập nhật'}
+                  </strong>
+                </span>
+              </div>
+              {selectedParticipant.topics.length > 0 ? (
+                <ul className="space-y-1">
+                  {selectedParticipant.topics.map((topic, index) => (
+                    <li
+                      key={`${topic}-${index}`}
+                      className="flex items-start gap-1.5 text-[13px] sm:text-[15px] font-semibold text-slate-900 leading-snug"
+                    >
+                      <span className="font-mono text-[11px] font-bold text-[#0B3D78] mt-0.5 shrink-0 tabular-nums">
+                        0{index + 1}.
                       </span>
-                      <span>Khu vực {regionLabel}</span>
-                    </div>
-                    <h2 className="text-2xl font-bold text-slate-900 mt-1">
-                      {selectedParticipant.name || 'Chưa cập nhật họ tên'}
-                    </h2>
-                    <p className="text-sm text-slate-600 mt-1">
-                      {selectedParticipant.unit || 'Chưa cập nhật đơn vị'}
-                    </p>
-                  </div>
+                      <span>{topic}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs text-slate-500 italic">Chưa gán thông tin đề tài</p>
+              )}
+            </div>
 
-                  <div className="sm:text-right shrink-0">
-                    <div className="text-xs font-medium text-slate-500">Mã số thẻ</div>
-                    <div className="text-3xl font-mono font-bold text-red-600 tracking-tight tabular-nums mt-0.5">
-                      {selectedParticipant.cardCode}
-                    </div>
-                  </div>
-                </div>
+            {/* Compact 2-Column Logistics Grid even on mobile */}
+            <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 pt-2.5 border-t border-slate-100">
+              <div className="min-w-0">
+                <dt className="text-[11px] text-slate-500">Lĩnh vực chính</dt>
+                <dd className="text-[13px] sm:text-sm font-semibold text-slate-900 leading-snug mt-0.5">
+                  {selectedParticipant.field || 'Chưa cập nhật'}
+                </dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[11px] text-slate-500">Vai trò</dt>
+                <dd className="text-[13px] sm:text-sm font-semibold text-slate-900 leading-snug mt-0.5">
+                  {selectedParticipant.role || 'Chưa cập nhật'}
+                </dd>
+              </div>
 
-                {/* Highlighted Topics */}
-                <div className="mt-5 rounded-xl bg-sky-50/75 border border-sky-200 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <span className="text-xs font-semibold text-[#0B3D78]">
-                      Danh sách đề tài dự thi
-                    </span>
-                    <span className="text-xs font-medium text-slate-600">
-                      Lĩnh vực: <strong className="text-slate-900">{selectedParticipant.field || 'Chưa cập nhật'}</strong>
-                    </span>
-                  </div>
-                  {selectedParticipant.topics.length > 0 ? (
-                    <ul className="space-y-2">
-                      {selectedParticipant.topics.map((topic, index) => (
-                        <li
-                          key={`${topic}-${index}`}
-                          className="flex items-start gap-2.5 text-[15px] font-semibold text-slate-900 leading-snug"
-                        >
-                          <span className="font-mono text-xs font-bold text-[#0B3D78] mt-1 shrink-0 tabular-nums">
-                            0{index + 1}.
-                          </span>
-                          <span>{topic}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-sm text-slate-500 italic">Chưa gán thông tin đề tài</p>
-                  )}
-                </div>
+              {enabledExtraFields.map((fieldCfg) => {
+                const rawVal = getParticipantFieldValue(
+                  selectedParticipant,
+                  fieldCfg.columnName
+                );
+                if (!rawVal && !fieldCfg.emptyText) return null;
+                const displayVal = rawVal || fieldCfg.emptyText || 'Chưa cập nhật';
+                const isEmptyFallback = !rawVal;
+                const isWide =
+                  fieldCfg.columnName === 'Ghi chú' || displayVal.length > 28;
 
-                {/* Core Logistics + Admin-Configured Extra Fields */}
-                <dl className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
-                  <div>
-                    <dt className="text-xs text-slate-500">Lĩnh vực chính</dt>
-                    <dd className="text-sm font-semibold text-slate-900 mt-0.5">
-                      {selectedParticipant.field || 'Chưa cập nhật'}
+                return (
+                  <div
+                    key={fieldCfg.id}
+                    className={`pt-2 border-t border-slate-100 min-w-0 ${
+                      isWide ? 'col-span-2' : ''
+                    }`}
+                  >
+                    <dt className="text-[11px] text-slate-500">{fieldCfg.label}</dt>
+                    <dd
+                      className={`text-[13px] sm:text-sm font-semibold leading-snug mt-0.5 ${
+                        isEmptyFallback ? 'text-slate-500' : 'text-slate-900'
+                      }`}
+                    >
+                      {displayVal}
                     </dd>
                   </div>
-                  <div>
-                    <dt className="text-xs text-slate-500">Vai trò</dt>
-                    <dd className="text-sm font-semibold text-slate-900 mt-0.5">
-                      {selectedParticipant.role || 'Chưa cập nhật'}
-                    </dd>
-                  </div>
+                );
+              })}
+            </dl>
+          </section>
 
-                  {enabledExtraFields.map((fieldCfg) => {
-                    const rawVal = getParticipantFieldValue(
-                      selectedParticipant,
-                      fieldCfg.columnName
-                    );
-                    const displayVal = rawVal || fieldCfg.emptyText || 'Chưa cập nhật';
-                    const isEmptyFallback = !rawVal;
+          {/* Compact Attendance Progress Timeline */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5">
+            <div className="flex items-baseline justify-between gap-2 pb-2.5 border-b border-slate-200">
+              <div>
+                <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                  Tiến trình điểm danh
+                </h3>
+                <p className="text-[11px] sm:text-xs text-slate-500">
+                  Khu vực <strong className="text-slate-700">{regionLabel}</strong>
+                </p>
+              </div>
 
-                    // Skip completely if admin left emptyText blank and cell is empty
-                    if (!rawVal && !fieldCfg.emptyText) return null;
+              <div className="text-xs sm:text-sm font-semibold text-[#0B3D78] tabular-nums shrink-0">
+                {completedStepsCount} / {requiredStepsCount} chặng ({progressPct}%)
+              </div>
+            </div>
 
-                    return (
-                      <div
-                        key={fieldCfg.id}
-                        className="pt-3 border-t border-slate-100"
-                      >
-                        <dt className="text-xs text-slate-500">{fieldCfg.label}</dt>
-                        <dd
-                          className={`text-sm font-semibold mt-0.5 ${
-                            isEmptyFallback ? 'text-slate-500' : 'text-slate-900'
+            {/* Slim Progress Bar */}
+            <div className="mt-2.5 mb-3 w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className="h-full bg-emerald-600 rounded-full transition-all duration-300"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+
+            {/* Compact Stepper List */}
+            <ol className="relative space-y-0">
+              {timelineSteps.map((step, index) => {
+                const isLast = index === timelineSteps.length - 1;
+                return (
+                  <li
+                    key={step.columnName}
+                    className="relative flex items-start gap-2.5 pb-2.5 last:pb-0"
+                  >
+                    {!isLast && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute left-[9px] top-5 bottom-0 w-px ${
+                          step.state === 'completed' ? 'bg-emerald-300' : 'bg-slate-200'
+                        }`}
+                      />
+                    )}
+
+                    <div className="relative z-10 mt-0.5 shrink-0 bg-white">
+                      {step.state === 'completed' ? (
+                        <CheckCircle2 className="w-[18px] h-[18px] text-emerald-600" />
+                      ) : step.state === 'skipped' ? (
+                        <MinusCircle className="w-[18px] h-[18px] text-slate-400" />
+                      ) : (
+                        <Circle className="w-[18px] h-[18px] text-slate-300" />
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-w-0 flex items-baseline justify-between gap-2">
+                      <div className="min-w-0">
+                        <div
+                          className={`text-[13px] sm:text-sm font-semibold leading-snug ${
+                            step.state === 'completed'
+                              ? 'text-slate-900'
+                              : step.state === 'skipped'
+                              ? 'text-slate-500'
+                              : 'text-slate-700'
                           }`}
                         >
-                          {displayVal}
-                        </dd>
-                      </div>
-                    );
-                  })}
-                </dl>
-              </section>
-
-              {/* Attendance Progress Timeline */}
-              <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
-                <div className="flex flex-wrap items-baseline justify-between gap-2 pb-4 border-b border-slate-200">
-                  <div>
-                    <h3 className="text-lg font-bold text-slate-900">
-                      Tiến trình điểm danh của bạn
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Lộ trình áp dụng cho thí sinh khu vực{' '}
-                      <strong className="text-slate-700">{regionLabel}</strong>
-                    </p>
-                  </div>
-
-                  <div className="text-sm font-semibold text-[#0B3D78] tabular-nums">
-                    {completedStepsCount} / {requiredStepsCount} chặng hoàn thành
-                  </div>
-                </div>
-
-                {/* Progress Bar */}
-                <div className="mt-4 mb-5 w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                  <div
-                    className="h-full bg-emerald-600 rounded-full transition-all duration-300"
-                    style={{
-                      width: `${
-                        requiredStepsCount > 0
-                          ? Math.round((completedStepsCount / requiredStepsCount) * 100)
-                          : 0
-                      }%`,
-                    }}
-                  />
-                </div>
-
-                {/* Vertical Stepper List */}
-                <ol className="relative space-y-0">
-                  {timelineSteps.map((step, index) => {
-                    const isLast = index === timelineSteps.length - 1;
-                    return (
-                      <li
-                        key={step.columnName}
-                        className="relative flex items-start gap-3.5 pb-4 last:pb-0"
-                      >
-                        {/* Vertical connector line */}
-                        {!isLast && (
-                          <span
-                            aria-hidden="true"
-                            className={`absolute left-[11px] top-6 bottom-0 w-px ${
-                              step.state === 'completed' ? 'bg-emerald-300' : 'bg-slate-200'
-                            }`}
-                          />
+                          {step.label}
+                        </div>
+                        {step.note && (
+                          <div className="text-[11px] font-medium text-slate-500">
+                            {step.note}
+                          </div>
                         )}
+                      </div>
 
-                        {/* Step Icon */}
-                        <div className="relative z-10 mt-0.5 shrink-0 bg-white">
-                          {step.state === 'completed' ? (
-                            <CheckCircle2 className="w-[22px] h-[22px] text-emerald-600" />
-                          ) : step.state === 'skipped' ? (
-                            <MinusCircle className="w-[22px] h-[22px] text-slate-400" />
-                          ) : (
-                            <Circle className="w-[22px] h-[22px] text-slate-300" />
-                          )}
-                        </div>
-
-                        {/* Step Content */}
-                        <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center justify-between gap-1 pt-0.5">
-                          <div>
-                            <div
-                              className={`text-sm font-semibold ${
-                                step.state === 'completed'
-                                  ? 'text-slate-900'
-                                  : step.state === 'skipped'
-                                  ? 'text-slate-500'
-                                  : 'text-slate-700'
-                              }`}
-                            >
-                              {step.label}
-                            </div>
-                            {step.note && (
-                              <div className="text-xs font-medium text-slate-500 mt-0.5">
-                                {step.note}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="sm:text-right shrink-0">
-                            {step.state === 'completed' && step.timestamp ? (
-                              <span className="text-xs font-mono font-semibold text-emerald-700 tabular-nums">
-                                Đã điểm danh · {step.timestamp}
-                              </span>
-                            ) : step.state === 'skipped' ? (
-                              <span className="text-xs font-medium text-slate-500">
-                                Không tham gia giao lưu
-                              </span>
-                            ) : (
-                              <span className="text-xs text-slate-400">Chưa điểm danh</span>
-                            )}
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-              </section>
-            </>
-          )}
+                      <div className="text-right shrink-0">
+                        {step.state === 'completed' && step.timestamp ? (
+                          <span className="text-[11px] sm:text-xs font-mono font-semibold text-emerald-700 tabular-nums">
+                            {step.timestamp}
+                          </span>
+                        ) : step.state === 'skipped' ? (
+                          <span className="text-[11px] font-medium text-slate-500">
+                            Không tham gia
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">Chưa quét</span>
+                        )}
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
         </div>
-      </div>
+      )}
     </div>
   );
 };

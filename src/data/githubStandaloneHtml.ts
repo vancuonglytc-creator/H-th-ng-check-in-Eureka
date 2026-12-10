@@ -85,6 +85,7 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
     let scanHistory = [];
     let contestantCode = "";
     let contestantNotFound = "";
+    let contestantScannerOpen = true;
     let adminTab = "stats";
     let adminSessionCol = (config.sessions[0] && config.sessions[0].columnName) || "Check thẻ";
     let adminStatusFilter = "unchecked";
@@ -772,35 +773,54 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       const code = String(raw || "").trim().toUpperCase();
       if (!code) return;
       if (participants[code]) {
+        stopCamera();
         playTone("SUCCESS");
         contestantCode = code;
         contestantNotFound = "";
+        contestantScannerOpen = false;
+        renderContestantView(false);
       } else {
         playTone("ERROR");
         contestantCode = "";
         contestantNotFound = code;
+        renderContestantResultOnly();
       }
-      renderContestantResultOnly();
     }
+
+    window.toggleContestantScanner = function() {
+      if (contestantScannerOpen) {
+        stopCamera();
+        contestantScannerOpen = false;
+        renderContestantView(false);
+      } else {
+        lastCode = "";
+        lastCodeTs = 0;
+        contestantNotFound = "";
+        contestantScannerOpen = true;
+        renderContestantView(true);
+      }
+    };
 
     function renderContestantResultHtml() {
       const p = contestantCode ? participants[contestantCode] : null;
       if (contestantNotFound && !p) {
-        return '<div class="rounded-2xl bg-red-50 border border-red-200 p-5 text-red-900"><h2 class="font-bold">Không tìm thấy mã số thẻ "' + esc(contestantNotFound) + '"</h2><p class="text-sm mt-1">Vui lòng kiểm tra lại mã thẻ hoặc nhấn Đồng bộ.</p></div>';
+        return '<div class="max-w-md mx-auto rounded-2xl bg-red-50 border border-red-200 p-3.5 text-red-900"><h2 class="text-sm font-bold">Không tìm thấy mã số thẻ "' + esc(contestantNotFound) + '"</h2><p class="text-xs mt-0.5">Vui lòng kiểm tra lại mã thẻ hoặc nhấn Đồng bộ.</p></div>';
       }
       if (!p) {
-        return '<div class="bg-white border border-slate-200 rounded-2xl p-8 text-center"><h2 class="text-base font-semibold text-slate-900">Quét mã QR trên thẻ để xem thông tin cá nhân</h2><p class="text-sm text-slate-500 mt-1">Hiển thị mã số thẻ, đề tài, phòng thi, xe di chuyển, quầy check-in và tiến trình điểm danh của bạn.</p></div>';
+        return "";
       }
 
-      const regionLabel = isHCM(p.region) ? "TP. Hồ Chí Minh (HCM)" : (p.region || "Khu vực Tỉnh");
+      const regionLabel = isHCM(p.region) ? "TP.HCM" : (p.region || "Tỉnh");
       const topicsHtml = p.topics.length
-        ? p.topics.map((t, i) => '<li class="flex items-start gap-2 text-[15px] font-semibold text-slate-900"><span class="font-mono text-xs font-bold text-[#0B3D78] mt-1">0' + (i + 1) + '.</span><span>' + esc(t) + '</span></li>').join("")
-        : '<p class="text-sm text-slate-500 italic">Chưa gán thông tin đề tài</p>';
+        ? p.topics.map((t, i) => '<li class="flex items-start gap-1.5 text-[13px] sm:text-[15px] font-semibold text-slate-900 leading-snug"><span class="font-mono text-[11px] font-bold text-[#0B3D78] mt-0.5 shrink-0">0' + (i + 1) + '.</span><span>' + esc(t) + '</span></li>').join("")
+        : '<p class="text-xs text-slate-500 italic">Chưa gán thông tin đề tài</p>';
 
       const extraFieldsHtml = config.contestantExtraFields.filter(f => f.enabled).map(f => {
         const val = getFieldVal(p, f.columnName);
         if (!val && !f.emptyText) return "";
-        return '<div class="pt-3 border-t border-slate-100"><dt class="text-xs text-slate-500">' + esc(f.label) + '</dt><dd class="text-sm font-semibold mt-0.5 ' + (val ? "text-slate-900" : "text-slate-500") + '">' + esc(val || f.emptyText) + '</dd></div>';
+        const disp = val || f.emptyText;
+        const isWide = f.columnName === "Ghi chú" || disp.length > 28;
+        return '<div class="pt-2 border-t border-slate-100 min-w-0' + (isWide ? ' col-span-2' : '') + '"><dt class="text-[11px] text-slate-500">' + esc(f.label) + '</dt><dd class="text-[13px] sm:text-sm font-semibold leading-snug mt-0.5 ' + (val ? "text-slate-900" : "text-slate-500") + '">' + esc(disp) + '</dd></div>';
       }).join("");
 
       const steps = buildTimeline(p);
@@ -809,40 +829,45 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
       const pct = req ? Math.round((done / req) * 100) : 0;
 
       const stepsHtml = steps.map(s => {
-        const badge = s.state === "completed"
-          ? '<span class="text-xs font-mono font-semibold text-emerald-700 tabular-nums">✓ Đã điểm danh · ' + esc(s.ts) + '</span>'
+        const icon = s.state === "completed"
+          ? '<span class="text-emerald-600 font-bold text-xs shrink-0">✓</span>'
           : s.state === "skipped"
-          ? '<span class="text-xs font-medium text-slate-500">Không tham gia giao lưu</span>'
-          : '<span class="text-xs text-slate-400">Chưa điểm danh</span>';
-        return '<li class="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-100 last:border-0">' +
-          '<div class="text-sm font-semibold ' + (s.state === "skipped" ? "text-slate-500" : "text-slate-900") + '">' + esc(s.label) + '</div>' +
-          '<div>' + badge + '</div></li>';
+          ? '<span class="text-slate-400 font-bold text-xs shrink-0">−</span>'
+          : '<span class="text-slate-300 font-bold text-xs shrink-0">○</span>';
+        const badge = s.state === "completed"
+          ? '<span class="text-[11px] sm:text-xs font-mono font-semibold text-emerald-700 tabular-nums">' + esc(s.ts) + '</span>'
+          : s.state === "skipped"
+          ? '<span class="text-[11px] font-medium text-slate-500">Không tham gia</span>'
+          : '<span class="text-[11px] text-slate-400">Chưa quét</span>';
+        return '<li class="py-2 flex items-baseline justify-between gap-2 border-b border-slate-100 last:border-0">' +
+          '<div class="flex items-baseline gap-2 min-w-0">' + icon + '<div class="text-[13px] sm:text-sm font-semibold leading-snug ' + (s.state === "skipped" ? "text-slate-500" : "text-slate-900") + '">' + esc(s.label) + '</div></div>' +
+          '<div class="text-right shrink-0">' + badge + '</div></li>';
       }).join("");
 
-      return '<div class="space-y-6">' +
-        '<section class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">' +
-          '<div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-200">' +
-            '<div><div class="text-xs text-slate-500">' + esc(p.role || "Thí sinh") + ' · Khu vực ' + esc(regionLabel) + '</div>' +
-            '<h2 class="text-2xl font-bold text-slate-900 mt-1">' + esc(p.name) + '</h2>' +
-            '<p class="text-sm text-slate-600 mt-0.5">' + esc(p.unit) + '</p></div>' +
-            '<div class="sm:text-right"><div class="text-xs text-slate-500">Mã số thẻ</div><div class="text-3xl font-mono font-bold text-red-600 tabular-nums">' + esc(p.cardCode) + '</div></div>' +
+      return '<div class="space-y-3.5 sm:space-y-5">' +
+        '<section class="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5">' +
+          '<div class="flex items-start justify-between gap-2.5 pb-3 border-b border-slate-200">' +
+            '<div class="min-w-0"><div class="text-[11px] text-slate-500 truncate">' + esc(p.role || "Thí sinh") + ' · Khu vực ' + esc(regionLabel) + '</div>' +
+            '<h2 class="text-lg sm:text-2xl font-bold text-slate-900 leading-tight mt-0.5 truncate">' + esc(p.name) + '</h2>' +
+            '<p class="text-xs sm:text-sm text-slate-600 mt-0.5 leading-snug">' + esc(p.unit) + '</p></div>' +
+            '<div class="text-right shrink-0"><div class="text-[11px] text-slate-500">Mã thẻ</div><div class="text-xl sm:text-3xl font-mono font-bold text-red-600 tabular-nums leading-tight">' + esc(p.cardCode) + '</div></div>' +
           '</div>' +
-          '<div class="mt-5 rounded-xl bg-sky-50/75 border border-sky-200 p-4">' +
-            '<div class="text-xs font-semibold text-[#0B3D78] mb-2">Danh sách đề tài dự thi · Lĩnh vực: ' + esc(p.field) + '</div>' +
-            '<ul class="space-y-2">' + topicsHtml + '</ul>' +
+          '<div class="mt-3 rounded-xl bg-sky-50/75 border border-sky-200 px-3 py-2.5 sm:p-3.5">' +
+            '<div class="flex flex-wrap items-center justify-between gap-1 mb-1"><span class="text-[11px] font-semibold text-[#0B3D78]">Đề tài dự thi (' + p.topics.length + ')</span><span class="text-[11px] text-slate-600">Lĩnh vực: <strong class="text-slate-900">' + esc(p.field || "Chưa cập nhật") + '</strong></span></div>' +
+            '<ul class="space-y-1">' + topicsHtml + '</ul>' +
           '</div>' +
-          '<dl class="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">' +
-            '<div><dt class="text-xs text-slate-500">Lĩnh vực chính</dt><dd class="text-sm font-semibold text-slate-900 mt-0.5">' + esc(p.field || "Chưa cập nhật") + '</dd></div>' +
-            '<div><dt class="text-xs text-slate-500">Vai trò</dt><dd class="text-sm font-semibold text-slate-900 mt-0.5">' + esc(p.role || "Chưa cập nhật") + '</dd></div>' +
+          '<dl class="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 pt-2.5 border-t border-slate-100">' +
+            '<div class="min-w-0"><dt class="text-[11px] text-slate-500">Lĩnh vực chính</dt><dd class="text-[13px] sm:text-sm font-semibold text-slate-900 leading-snug mt-0.5">' + esc(p.field || "Chưa cập nhật") + '</dd></div>' +
+            '<div class="min-w-0"><dt class="text-[11px] text-slate-500">Vai trò</dt><dd class="text-[13px] sm:text-sm font-semibold text-slate-900 leading-snug mt-0.5">' + esc(p.role || "Chưa cập nhật") + '</dd></div>' +
             extraFieldsHtml +
           '</dl>' +
         '</section>' +
-        '<section class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">' +
-          '<div class="flex items-baseline justify-between gap-2 pb-3 border-b border-slate-200">' +
-            '<div><h3 class="text-lg font-bold text-slate-900">Tiến trình điểm danh của bạn</h3><p class="text-xs text-slate-500">Áp dụng cho khu vực ' + esc(regionLabel) + '</p></div>' +
-            '<span class="text-sm font-semibold text-[#0B3D78] tabular-nums">' + done + ' / ' + req + ' chặng</span>' +
+        '<section class="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5">' +
+          '<div class="flex items-baseline justify-between gap-2 pb-2.5 border-b border-slate-200">' +
+            '<div><h3 class="text-sm sm:text-base font-bold text-slate-900">Tiến trình điểm danh</h3><p class="text-[11px] text-slate-500">Khu vực <strong class="text-slate-700">' + esc(regionLabel) + '</strong></p></div>' +
+            '<span class="text-xs sm:text-sm font-semibold text-[#0B3D78] tabular-nums shrink-0">' + done + ' / ' + req + ' chặng (' + pct + '%)</span>' +
           '</div>' +
-          '<div class="mt-3 mb-4 w-full h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-emerald-600" style="width:' + pct + '%"></div></div>' +
+          '<div class="mt-2.5 mb-2.5 w-full h-1.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-emerald-600" style="width:' + pct + '%"></div></div>' +
           '<ol>' + stepsHtml + '</ol>' +
         '</section></div>';
     }
@@ -854,25 +879,41 @@ export function buildStandaloneGithubHtml(config: SystemConfig): string {
 
     function renderContestantView(restartCam) {
       const root = document.getElementById("appRoot");
+      const hasPerson = Boolean(contestantCode && participants[contestantCode]);
+      const showCam = contestantScannerOpen || !hasPerson;
+      if (!showCam) stopCamera();
+
       const notice = config.contestantNotice
-        ? '<div class="mb-5 rounded-xl bg-sky-50 border border-sky-200 px-4 py-3 text-sm text-sky-950"><strong class="text-[#0B3D78]">Thông báo BTC: </strong>' + esc(config.contestantNotice) + '</div>'
+        ? '<div class="mb-3.5 rounded-xl bg-sky-50 border border-sky-200 px-3.5 py-2.5 text-xs sm:text-sm text-sky-950"><strong class="text-[#0B3D78]">Thông báo BTC: </strong>' + esc(config.contestantNotice) + '</div>'
         : "";
+      const actionBtns = hasPerson
+        ? '<div class="flex items-center gap-1.5 shrink-0">' +
+            '<button type="button" onclick="syncDatabase(false)" class="px-2.5 sm:px-3.5 py-2 min-h-[38px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-medium whitespace-nowrap">Cập nhật</button>' +
+            '<button type="button" onclick="toggleContestantScanner()" class="px-3 sm:px-3.5 py-2 min-h-[38px] rounded-xl bg-[#0B3D78] text-white text-xs sm:text-sm font-semibold whitespace-nowrap">' + (showCam ? "Đóng camera" : "Quét thẻ khác") + '</button>' +
+          '</div>'
+        : "";
+      const camBox = showCam
+        ? '<div class="mb-4 max-w-md mx-auto bg-white border border-slate-200 rounded-2xl p-3 sm:p-4">' +
+            '<div id="contestantReader" class="qr-box rounded-xl overflow-hidden bg-slate-950 aspect-[4/3] sm:aspect-square max-h-[220px] sm:max-h-[320px] mx-auto w-full"></div>' +
+            '<p class="text-[11px] text-slate-500 mt-2">Quét mã QR trên thẻ — camera sẽ tự tắt ngay khi nhận diện xong.</p>' +
+            '<form onsubmit="event.preventDefault(); const i=document.getElementById(\\'contestantManual\\'); if(i.value.trim()){ lookupContestant(i.value.trim()); i.value=\\'\\'; }" class="mt-2.5 pt-2.5 border-t border-slate-100 flex gap-2">' +
+              '<input id="contestantManual" type="text" placeholder="Nhập mã thẻ của bạn (VD: E28001)..." class="flex-1 px-3 py-2 min-h-[40px] text-sm font-mono font-semibold uppercase border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:border-[#0B3D78]" />' +
+              '<button type="submit" class="px-4 py-2 min-h-[40px] rounded-xl bg-[#0B3D78] text-white text-sm font-semibold shrink-0">Xem</button>' +
+            '</form>' +
+          '</div>'
+        : "";
+
       root.innerHTML =
-        '<div class="max-w-7xl mx-auto px-4 sm:px-6 py-6">' +
-          '<div class="pb-4 mb-5 border-b border-slate-200"><p class="text-xs text-slate-500">Cổng tra cứu thí sinh · VCK Euréka 28 (2026)</p><h1 class="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Tra cứu thông tin & Tiến trình điểm danh</h1></div>' +
-          notice +
-          '<div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">' +
-            '<div class="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4">' +
-              '<div id="contestantReader" class="qr-box rounded-xl overflow-hidden bg-slate-950 aspect-square max-h-[360px] mx-auto w-full"></div>' +
-              '<form onsubmit="event.preventDefault(); const i=document.getElementById(\\'contestantManual\\'); if(i.value.trim()){ lookupContestant(i.value.trim()); i.value=\\'\\'; }" class="mt-4 pt-4 border-t border-slate-100 flex gap-2">' +
-                '<input id="contestantManual" type="text" placeholder="Nhập mã số thẻ của bạn (VD: E28001)..." class="flex-1 px-3.5 py-2.5 min-h-[44px] text-sm font-mono font-semibold uppercase border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:border-[#0B3D78]" />' +
-                '<button type="submit" class="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0B3D78] text-white text-sm font-semibold">Xem</button>' +
-              '</form>' +
-            '</div>' +
-            '<div id="contestantResultSlot" class="lg:col-span-7">' + renderContestantResultHtml() + '</div>' +
+        '<div class="max-w-4xl mx-auto px-3 sm:px-6 py-3 sm:py-6">' +
+          '<div class="mb-3.5 sm:mb-5 flex flex-wrap items-center justify-between gap-2 pb-3 sm:pb-4 border-b border-slate-200">' +
+            '<div class="min-w-0"><p class="text-[11px] sm:text-xs text-slate-500 truncate">Cổng tra cứu thí sinh · VCK Euréka 28 (2026)</p><h1 class="text-lg sm:text-2xl font-bold text-slate-900 mt-0.5 truncate">Tra cứu thông tin & Tiến trình</h1></div>' +
+            actionBtns +
           '</div>' +
+          notice +
+          camBox +
+          '<div id="contestantResultSlot">' + renderContestantResultHtml() + '</div>' +
         '</div>';
-      if (restartCam) {
+      if (showCam && restartCam) {
         startCamera("contestantReader", (code) => lookupContestant(code));
       }
     }
